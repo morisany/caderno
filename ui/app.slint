@@ -1,5 +1,6 @@
-export struct Card { id: string, month: string, day: string, year: string, preview: string, meta: string }
-export struct Block { kind: int, text: styled-text, line: int }
+export struct Folder { id: string, name: string }
+export struct Card { id: string, title: string, month: string, day: string, year: string, preview: string, meta: string }
+export struct Block { kind: int, text: styled-text, line: int, indent: int }
 
 global Theme {
     out property <color> slate: #3f484b;
@@ -67,8 +68,10 @@ component TagRow inherits Rectangle {
 component BlockView inherits HorizontalLayout {
     in property <Block> block;
     callback toggle(int);
+    callback link(string);
     property <bool> is-task: block.kind == 5 || block.kind == 6;
     spacing: 8px;
+    padding-left: block.indent * 12px;
     if block.kind == 4: Text { text: "•"; color: Theme.ink; font-size: 18px; vertical-alignment: top; }
     if root.is-task: Rectangle {
         width: 28px; height: 28px;
@@ -95,13 +98,38 @@ component BlockView inherits HorizontalLayout {
                 default-font-size: root.block.kind == 1 ? 25px : root.block.kind == 2 ? 21px : root.block.kind == 3 ? 18px : root.block.kind == 8 ? 14px : 17px;
                 default-font-family: root.block.kind == 8 ? "monospace" : "";
                 link-color: #3a648c;
+                link-clicked(url) => { root.link(url); }
             }
         }
     }
 }
 
+component Field inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> hint;
+    callback accepted;
+    height: 40px;
+    background: #f4f3df;
+    border-radius: 5px;
+    if input.text == "" && input.preedit-text == "": Text { x: 10px; text: root.hint; color: Theme.faded; }
+    input := TextInput {
+        x: 10px; width: parent.width - 20px; height: 24px;
+        color: Theme.ink; font-size: 17px; single-line: true;
+        accepted => { root.accepted(); }
+    }
+}
+
 export component App inherits Window {
     in property <[Card]> cards;
+    in property <[Folder]> folders;
+    // 0 = pedir permissão, 1 = escolher o cofre, 2 = notas
+    in-out property <int> screen: 2;
+    in property <string> folder;
+    in property <string> picker-path;
+    in property <bool> has-vault;
+    in-out property <string> note-title;
+    in-out property <string> name-input;
+    in-out property <bool> new-folder-open;
     in property <[string]> tags;
     in property <[Block]> blocks;
     in-out property <string> active-tag;
@@ -120,6 +148,18 @@ export component App inherits Window {
     callback close-note();
     callback delete-note();
     callback filter(string);
+    callback open-folder(string);
+    callback folder-up();
+    callback create-folder(string);
+    callback change-vault();
+    callback pick-enter(string);
+    callback pick-up();
+    callback pick-use();
+    callback pick-create(string);
+    callback pick-cancel();
+    callback grant();
+    callback open-link(string);
+    changed folder => { list.viewport-y = 0; }
 
     title: "Caderno";
     preferred-width: 390px;
@@ -137,6 +177,9 @@ export component App inherits Window {
             if (e.text == Key.Back || e.text == Key.Escape) {
                 if (root.note-open) { root.confirm-delete = false; root.close-note(); return accept; }
                 if (root.drawer) { root.drawer = false; return accept; }
+                if (root.new-folder-open) { root.new-folder-open = false; return accept; }
+                if (root.screen == 1 && root.has-vault) { root.pick-cancel(); return accept; }
+                if (root.screen == 2 && root.folder != "") { root.folder-up(); return accept; }
             }
             return reject;
         }
@@ -155,13 +198,14 @@ export component App inherits Window {
                 Flickable {
                     VerticalLayout {
                         alignment: start;
-                        TagRow { text: "Todas as notas"; selected: root.active-tag == ""; clicked => { root.filter(""); root.drawer = false; } }
+                        TagRow { text: "Todas as pastas"; selected: root.active-tag == ""; clicked => { root.filter(""); root.drawer = false; } }
                         for tag in root.tags: TagRow {
                             text: "#" + tag; selected: root.active-tag == tag;
                             clicked => { root.filter(tag); root.drawer = false; }
                         }
                     }
                 }
+                TagRow { text: "Trocar cofre"; clicked => { root.drawer = false; root.change-vault(); } }
             }
         }
 
@@ -181,9 +225,30 @@ export component App inherits Window {
                 padding-left: 5px;
                 padding-right: 5px;
                 spacing: 6px;
-                Flickable {
+                if root.folder != "" && root.active-tag == "": HorizontalLayout {
+                    spacing: 6px;
+                    Button { text: "‹ Voltar"; clicked => { root.folder-up(); } }
+                    Text { horizontal-stretch: 1; vertical-alignment: center; text: root.folder; color: #e4e6e2; overflow: elide; }
+                }
+                if root.error != "" && !root.note-open: Text { text: root.error; color: #ffc9bd; wrap: word-wrap; }
+                list := Flickable {
                     VerticalLayout {
                         alignment: start;
+                        for folder in root.folders: Rectangle {
+                            height: 52px;
+                            Rectangle {
+                                y: 3px; height: 46px; border-radius: 6px;
+                                background: ft.pressed ? #9d8f68 : @linear-gradient(180deg, #c9bb8e 0%, #b2a375 100%);
+                                Rectangle { x: 14px; y: 14px; width: 12px; height: 6px; border-radius: 2px; background: #5d5438; }
+                                Rectangle { x: 14px; y: 18px; width: 24px; height: 15px; border-radius: 2px; background: #5d5438; }
+                                Text { x: 50px; width: parent.width - 80px; text: folder.name; color: #2f2b1d; font-size: 17px; overflow: elide; }
+                                Text { x: parent.width - 24px; text: "›"; color: #2f2b1d; font-size: 22px; }
+                                ft := TouchArea { clicked => { root.open-folder(folder.id); } }
+                            }
+                        }
+                        if root.cards.length == 0 && root.folders.length == 0: Text {
+                            text: "Nenhuma nota aqui.\nToque em + Nota."; color: #c3c9c6; horizontal-alignment: center;
+                        }
                         for card[i] in root.cards: Rectangle {
                             height: 200px;
                             Paper {
@@ -202,7 +267,8 @@ export component App inherits Window {
                                     x: 76px; y: 16px; width: parent.width - 90px; height: parent.height - 28px;
                                     spacing: 6px;
                                     alignment: start;
-                                    Text { text: card.preview; color: Theme.ink; font-size: 18px; wrap: word-wrap; overflow: elide; max-height: 108px; }
+                                    Text { text: card.title; color: Theme.ink; font-size: 19px; font-weight: 700; overflow: elide; }
+                                    Text { text: card.preview; color: Theme.ink; font-size: 16px; wrap: word-wrap; overflow: elide; max-height: 80px; }
                                     Text { text: card.meta; color: Theme.faded; font-size: 12px; font-italic: true; }
                                 }
                             }
@@ -218,7 +284,8 @@ export component App inherits Window {
                         horizontal-stretch: 1; horizontal-alignment: center; vertical-alignment: center;
                         text: root.active-tag == "" ? "Caderno" : "#" + root.active-tag; color: #c3c9c6; overflow: elide;
                     }
-                    Button { text: "+ Nova"; clicked => { root.drawer = false; root.new-note(); } }
+                    Button { text: "+ Pasta"; clicked => { root.drawer = false; root.name-input = ""; root.new-folder-open = true; } }
+                    Button { text: "+ Nota"; clicked => { root.drawer = false; root.new-note(); } }
                 }
             }
             // Com a gaveta aberta, tocar na lista a fecha.
@@ -255,6 +322,7 @@ export component App inherits Window {
                     }
                 }
                 if root.error != "": Text { text: root.error; color: #ffc9bd; wrap: word-wrap; }
+                Field { text <=> root.note-title; hint: "Nome da nota"; accepted => { keys.focus(); } }
                 Paper {
                     vertical-stretch: 1;
                     if root.editing: scroll := Flickable {
@@ -285,10 +353,56 @@ export component App inherits Window {
                             for block in root.blocks: BlockView {
                                 block: block;
                                 toggle(line) => { root.toggle-task(line); }
+                                link(url) => { root.open-link(url); }
                             }
                         }
                     }
                 }
+            }
+        }
+
+        // Nome da nova pasta
+        if root.new-folder-open: Rectangle {
+            background: #000a;
+            TouchArea { clicked => { root.new-folder-open = false; } }
+            VerticalLayout {
+                padding: 24px; padding-top: root.top + 80px; alignment: start; spacing: 10px;
+                Field { text <=> root.name-input; hint: "Nome da pasta"; accepted => { root.create-folder(root.name-input); } }
+                Button { text: "Criar pasta"; clicked => { root.create-folder(root.name-input); } }
+            }
+        }
+
+        // Permissão e escolha do cofre
+        if root.screen != 2: Rectangle {
+            background: Theme.slate;
+            TouchArea { }
+            VerticalLayout {
+                padding: 10px; padding-top: root.top + 10px; padding-bottom: root.bottom + 10px; spacing: 8px;
+                if root.screen == 0: Paper {
+                    VerticalLayout {
+                        padding: 20px; padding-left: 74px; spacing: 14px; alignment: center;
+                        Text { text: "Para abrir o seu cofre, permita o acesso a todos os arquivos."; color: Theme.ink; font-size: 18px; wrap: word-wrap; }
+                        Button { text: "Permitir acesso"; clicked => { root.grant(); } }
+                    }
+                }
+                if root.screen == 1: Text { text: "Escolha a pasta do cofre"; color: white; font-size: 20px; }
+                if root.screen == 1: Text { text: root.picker-path; color: #c3c9c6; wrap: word-wrap; }
+                if root.screen == 1: HorizontalLayout {
+                    spacing: 6px;
+                    Button { text: "‹ Subir"; clicked => { root.pick-up(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.has-vault: Button { text: "Cancelar"; clicked => { root.pick-cancel(); } }
+                    Button { text: "Usar esta pasta"; clicked => { root.pick-use(); } }
+                }
+                if root.screen == 1 && root.error != "": Text { text: root.error; color: #ffc9bd; wrap: word-wrap; }
+                if root.screen == 1: Flickable {
+                    VerticalLayout {
+                        alignment: start;
+                        for folder in root.folders: TagRow { text: folder.name; clicked => { root.pick-enter(folder.id); } }
+                    }
+                }
+                if root.screen == 1: Field { text <=> root.name-input; hint: "Nome de um cofre novo"; }
+                if root.screen == 1: Button { text: "Criar cofre aqui"; clicked => { root.pick-create(root.name-input); } }
             }
         }
     }

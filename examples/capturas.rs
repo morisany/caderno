@@ -26,16 +26,29 @@ fn shot(window: &MinimalSoftwareWindow, name: &str) {
 fn main() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
-    let dir = std::env::temp_dir().join(format!("caderno-demo-{}", std::process::id()));
-    let ui = caderno::build(dir).unwrap();
+    let base = std::env::temp_dir().join(format!("caderno-demo-{}", std::process::id()));
+    let root = base.join("Cofre");
+    std::fs::create_dir_all(root.join("Escola")).unwrap();
+    std::fs::create_dir_all(root.join("Trabalho")).unwrap();
+    std::fs::write(root.join("Ideias.md"), "---\ntags: [ideias]\n---\n# Ideias\n\nVer [[Biologia|a aula]] de **hoje**.\n\n- [ ] Ler\n  - item recuado\n\n| a | b |\n|---|---|\n| 1 | 2 |").unwrap();
+    std::fs::write(root.join("Escola/Biologia.md"), "Células #escola").unwrap();
+    std::fs::write(base.join("cofre.txt"), root.display().to_string()).unwrap();
+    let ui = caderno::build(caderno::Platform {
+        config: base.join("cofre.txt"),
+        storage: base.clone(),
+        has_access: Box::new(|| true),
+        request_access: Box::new(|| {}),
+    })
+    .unwrap();
     ui.window().set_size(slint::PhysicalSize::new(390, 720));
     ui.show().unwrap();
     shot(&window, "lista");
-    ui.set_drawer(true);
-    shot(&window, "tags");
-    ui.set_drawer(false);
-    ui.invoke_open_note("1".into());
+    ui.invoke_open_note("Ideias.md".into());
     shot(&window, "nota");
+    ui.invoke_open_link("wiki:Biologia".into());
     ui.set_editing(true);
     shot(&window, "editor");
+    ui.invoke_close_note();
+    ui.invoke_change_vault();
+    shot(&window, "cofre");
 }

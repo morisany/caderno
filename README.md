@@ -3,13 +3,17 @@
 App de notas em Markdown para Android, feito em Rust + Slint.
 
 ## Recursos
-- Lista em folhas de caderno, gaveta de tags (`#tag` no texto)
-- Editor com salvamento automático e visualização de Markdown
-- Tarefas `- [ ]` marcáveis com um toque
-- Notas guardadas como arquivos `.md` no armazenamento interno do app
+- Abre um **cofre**: uma pasta com arquivos `.md` e subpastas, como no Obsidian
+- Ler, editar, renomear e criar notas e pastas
+- Excluir move a nota para `.trash` dentro do cofre
+- Tags `#tag` e da propriedade `tags`; `[[links]]`; tarefas marcáveis
+- Se a nota mudar fora do app enquanto aberta, seu texto vai para uma cópia "(conflito)"
 
-Markdown suportado: títulos 1–3, negrito, itálico, código, links, listas simples,
-tarefas, citações, blocos de código e linha horizontal. Tabelas e imagens não.
+Exige Android 11+ e a permissão "Acesso a todos os arquivos". O cofre precisa estar
+no armazenamento do aparelho (não na pasta privada do Obsidian).
+
+Limites: tabelas aparecem como texto, imagens e anexos não são exibidos, e renomear
+uma nota não atualiza os links que apontam para ela.
 
 ## Gerar o APK pelo GitHub
 Envie esta pasta (incluindo `.github`) para um repositório. Na aba **Actions**,
@@ -26,6 +30,5 @@ Com JDK 17, Android SDK e NDK (`ANDROID_HOME`, `ANDROID_NDK_ROOT`):
 Testar no desktop: `cargo run`
 
 ## Atenção
-- O APK do GitHub usa uma chave temporária: para instalar uma versão nova, desinstale a anterior.
-- Desinstalar o app apaga as notas.
+- A chave de teste fica no cache do GitHub por tempo limitado. Se ela mudar, desinstale antes de atualizar (o cofre não é apagado).
 - Antes de publicar, confira os termos de licença do Slint.

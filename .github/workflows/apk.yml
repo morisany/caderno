@@ -9,8 +9,13 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - run: rustup target add aarch64-linux-android
       - run: cargo install cargo-apk --locked
-      # Chave temporária: cada APK sai com uma assinatura diferente.
-      - run: keytool -genkeypair -keystore teste.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 10000 -dname "CN=Caderno Teste"
+      # Guarda a chave de teste entre compilações, para atualizar sem desinstalar.
+      - uses: actions/cache@v4
+        with:
+          path: teste.keystore
+          key: chave-de-teste-v1
+      - run: test -f teste.keystore || keytool -genkeypair -keystore teste.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 10000 -dname "CN=Caderno Teste"
+      - run: cargo test --lib
       - run: ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME" cargo apk build --release --lib
       - uses: actions/upload-artifact@v4
         with:
