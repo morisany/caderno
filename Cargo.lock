@@ -650,6 +650,7 @@ dependencies = [
  "chrono",
  "image",
  "jni 0.21.1",
+ "libc",
  "pulldown-cmark",
  "ratex-layout",
  "ratex-parser",

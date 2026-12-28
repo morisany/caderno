@@ -5,6 +5,7 @@ use jni::{
     JNIEnv, JavaVM,
 };
 use slint::android::AndroidApp;
+use std::{ffi::c_void, sync::OnceLock};
 
 fn with_env<T>(app: &AndroidApp, f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<T>) -> Option<T> {
     // SAFETY: os ponteiros vêm do AndroidApp e valem enquanto a atividade existir.
@@ -18,16 +19,29 @@ fn with_env<T>(app: &AndroidApp, f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::e
     result.ok()
 }
 
-#[link(name = "android")]
-extern "C" {
-    fn ANativeWindow_setFrameRate(window: *mut std::ffi::c_void, frame_rate: f32, compatibility: i8) -> i32;
+type SetFrameRate = unsafe extern "C" fn(*mut c_void, f32, i8) -> i32;
+
+/// A função é procurada na hora: ligá-la direto impede o app de abrir onde ela faltar.
+fn set_frame_rate() -> Option<SetFrameRate> {
+    static FOUND: OnceLock<Option<SetFrameRate>> = OnceLock::new();
+    *FOUND.get_or_init(|| {
+        // SAFETY: nomes terminados em zero; a assinatura é a de <android/native_window.h>.
+        unsafe {
+            let library = libc::dlopen(c"libandroid.so".as_ptr(), libc::RTLD_NOW);
+            if library.is_null() {
+                return None;
+            }
+            let symbol = libc::dlsym(library, c"ANativeWindow_setFrameRate".as_ptr());
+            (!symbol.is_null()).then(|| std::mem::transmute::<*mut c_void, SetFrameRate>(symbol))
+        }
+    })
 }
 
 /// Pede a maior taxa da tela (90/120 Hz) para a rolagem ficar mais suave.
 pub fn prefer_high_frame_rate(app: &AndroidApp) {
-    if let Some(window) = app.native_window() {
+    if let (Some(set), Some(window)) = (set_frame_rate(), app.native_window()) {
         // SAFETY: a janela continua válida enquanto `window` existir.
-        unsafe { ANativeWindow_setFrameRate(window.ptr().as_ptr().cast(), 120.0, 0) };
+        unsafe { set(window.ptr().as_ptr().cast(), 120.0, 0) };
     }
 }
 
