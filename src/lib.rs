@@ -313,8 +313,9 @@ fn rename(ui: &App, state: &mut State) {
 }
 
 /// Coloca `![[imagem]]` em uma linha própria e devolve a posição do cursor.
+/// Sem cursor posicionado (o Android informa 0 ao abrir o editor), vai para o fim.
 fn insert_embed(body: &str, offset: i32, link: &str) -> (String, usize) {
-    let mut at = usize::try_from(offset).map_or(body.len(), |o| o.min(body.len()));
+    let mut at = usize::try_from(offset).ok().filter(|o| *o > 0).map_or(body.len(), |o| o.min(body.len()));
     while !body.is_char_boundary(at) {
         at -= 1;
     }
@@ -601,5 +602,6 @@ mod tests {
         assert_eq!(super::insert_embed("ab", 1, "f.png"), ("a\n![[f.png]]\nb".into(), 13));
         assert_eq!(super::insert_embed("a\n", -1, "f.png").0, "a\n![[f.png]]\n");
         assert_eq!(super::insert_embed("é", 1, "f.png").0, "![[f.png]]\né");
+        assert_eq!(super::insert_embed("a", 0, "f.png").0, "a\n![[f.png]]\n");
     }
 }

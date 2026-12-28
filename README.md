@@ -23,7 +23,8 @@ não são exibidos, o editor mostra o Markdown puro e renomear uma nota não atu
 os links que apontam para ela.
 
 ## Créditos
-Fonte Caderno Sans: derivada da Source Sans 3 (SIL OFL, veja `ui/fonts/OFL.txt`).
+Fonte Caderno Sans: derivada da Source Sans 3 (SIL OFL, veja `ui/fonts/OFL.txt`), com
+símbolos da DejaVu Sans (veja `ui/fonts/LICENCA-DejaVu.txt`).
 Fórmulas desenhadas com [RaTeX](https://crates.io/crates/ratex-render).
 
 ## Baixar
