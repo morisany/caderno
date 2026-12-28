@@ -2,21 +2,27 @@ name: Diagnostico
 on:
   push:
     branches: [diag]
+permissions:
+  contents: read
+  actions: read
 jobs:
   instalar:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download build-7 -R "$GITHUB_REPOSITORY" -p caderno.apk
-      - name: inspecionar
+        run: |
+          gh release download build-7 -R "$GITHUB_REPOSITORY" -p caderno.apk -D antigo
+          gh run download 52286731175 -R "$GITHUB_REPOSITORY" -n caderno-apk -D novo
+      - name: assinaturas
         run: |
           BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
-          $BT/aapt dump badging caderno.apk
-          $BT/aapt dump xmltree caderno.apk AndroidManifest.xml
-          $BT/apksigner verify -v --print-certs caderno.apk || true
-          $BT/zipalign -c -v 4 caderno.apk || true
-          unzip -v caderno.apk
+          for a in antigo/caderno.apk novo/caderno.apk; do
+            echo "== $a"
+            $BT/aapt dump badging $a | grep -E 'package:|sdkVersion|native-code'
+            $BT/apksigner verify --print-certs $a | grep SHA-256
+          done
       - name: kvm
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -26,11 +32,5 @@ jobs:
           api-level: 35
           target: google_apis
           arch: x86_64
-          script: |
-            adb install caderno.apk
-            adb shell appops set app.caderno.notas MANAGE_EXTERNAL_STORAGE allow
-            adb logcat -c
-            adb shell am start -W -n app.caderno.notas/android.app.NativeActivity
-            sleep 20
-            adb shell pidof app.caderno.notas || echo "APP NAO ESTA RODANDO"
-            adb logcat -d | grep -i -E 'caderno|AndroidRuntime|RustPanic|panicked|FATAL|DEBUG   ' | tail -60
+          profile: pixel_6
+          script: bash teste/testar.sh
