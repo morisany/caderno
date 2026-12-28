@@ -1,0 +1,295 @@
+export struct Card { id: string, month: string, day: string, year: string, preview: string, meta: string }
+export struct Block { kind: int, text: styled-text, line: int }
+
+global Theme {
+    out property <color> slate: #3f484b;
+    out property <color> paper: #e8e7cd;
+    out property <color> ink: #3b3b36;
+    out property <color> faded: #9c9a86;
+    out property <color> rule: #d5d3b6;
+    out property <color> margin: #d9a99a;
+    out property <color> drawer: #1b1b1b;
+}
+
+// Folha pautada com a linha vermelha da margem.
+component Paper inherits Rectangle {
+    background: @linear-gradient(170deg, #eeedd5 0%, Theme.paper 60%, #e2e1c5 100%);
+    border-radius: 7px;
+    clip: true;
+    for i in floor(self.height / 30px): Rectangle {
+        y: (i + 1) * 30px + 8px; height: 1px; background: Theme.rule;
+    }
+    Rectangle { x: 62px; width: 1px; background: Theme.margin; }
+    @children
+}
+
+// Argola metálica que "prende" duas folhas.
+component Ring inherits Rectangle {
+    width: 16px; height: 36px;
+    Rectangle { y: 0; width: 16px; height: 13px; border-radius: 7px; background: #35372f; }
+    Rectangle { y: parent.height - self.height; width: 16px; height: 13px; border-radius: 7px; background: #35372f; }
+    Rectangle {
+        x: 4px; y: 3px; width: 8px; height: parent.height - 6px; border-radius: 4px;
+        background: @linear-gradient(90deg, #55595a 0%, #f2f4f4 45%, #777b7c 100%);
+    }
+}
+
+component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    height: 36px;
+    min-width: label.preferred-width + 24px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: #222829;
+    background: touch.pressed || root.active ? #2b3233 : @linear-gradient(180deg, #5b6567 0%, #424a4c 100%);
+    label := Text { text: root.text; color: #e4e6e2; font-size: 14px; }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component TagRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    height: 42px;
+    background: touch.pressed ? #2c2c2c : Theme.drawer;
+    Text { x: 16px; text: root.text; color: #eee; font-size: 16px; width: parent.width - 52px; overflow: elide; }
+    if root.selected: Path {
+        x: parent.width - 30px; y: 15px; width: 14px; height: 11px;
+        stroke: white; stroke-width: 2px; viewbox-width: 14; viewbox-height: 11;
+        MoveTo { x: 1; y: 6; } LineTo { x: 5; y: 10; } LineTo { x: 13; y: 1; }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: #303030; }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component BlockView inherits HorizontalLayout {
+    in property <Block> block;
+    callback toggle(int);
+    property <bool> is-task: block.kind == 5 || block.kind == 6;
+    spacing: 8px;
+    if block.kind == 4: Text { text: "•"; color: Theme.ink; font-size: 18px; vertical-alignment: top; }
+    if root.is-task: Rectangle {
+        width: 28px; height: 28px;
+        Rectangle {
+            width: 18px; height: 18px; border-radius: 3px; border-width: 1.5px; border-color: #77765f;
+            if root.block.kind == 6: Path {
+                stroke: Theme.ink; stroke-width: 2px; viewbox-width: 18; viewbox-height: 18;
+                MoveTo { x: 4; y: 9; } LineTo { x: 8; y: 13; } LineTo { x: 14; y: 4; }
+            }
+        }
+        TouchArea { clicked => { root.toggle(root.block.line); } }
+    }
+    if block.kind == 7: Rectangle { width: 3px; background: Theme.margin; }
+    if block.kind == 9: Rectangle { height: 2px; background: #b9b79a; }
+    if block.kind != 9: Rectangle {
+        horizontal-stretch: 1;
+        background: root.block.kind == 8 ? #00000012 : transparent;
+        border-radius: 4px;
+        VerticalLayout {
+            padding: root.block.kind == 8 ? 8px : 0px;
+            StyledText {
+                text: root.block.text;
+                default-color: root.block.kind == 6 || root.block.kind == 7 ? #77765f : Theme.ink;
+                default-font-size: root.block.kind == 1 ? 25px : root.block.kind == 2 ? 21px : root.block.kind == 3 ? 18px : root.block.kind == 8 ? 14px : 17px;
+                default-font-family: root.block.kind == 8 ? "monospace" : "";
+                link-color: #3a648c;
+            }
+        }
+    }
+}
+
+export component App inherits Window {
+    in property <[Card]> cards;
+    in property <[string]> tags;
+    in property <[Block]> blocks;
+    in-out property <string> active-tag;
+    in-out property <string> body;
+    in-out property <bool> note-open;
+    in-out property <bool> editing;
+    in-out property <string> error;
+    in-out property <bool> drawer;
+    in-out property <bool> confirm-delete;
+
+    callback open-note(string);
+    callback new-note();
+    callback changed(string);
+    callback preview();
+    callback toggle-task(int);
+    callback close-note();
+    callback delete-note();
+    callback filter(string);
+
+    title: "Caderno";
+    preferred-width: 390px;
+    preferred-height: 720px;
+    background: Theme.slate;
+
+    property <length> keyboard: self.virtual-keyboard-size.height > 0 ? max(0px, self.height - self.virtual-keyboard-position.y) : 0px;
+    property <length> top: self.safe-area-insets.top;
+    property <length> bottom: max(self.safe-area-insets.bottom, root.keyboard);
+
+    forward-focus: keys;
+    keys := FocusScope {
+        // Botão Voltar do Android (e Esc no computador).
+        capture-key-pressed(e) => {
+            if (e.text == Key.Back || e.text == Key.Escape) {
+                if (root.note-open) { root.confirm-delete = false; root.close-note(); return accept; }
+                if (root.drawer) { root.drawer = false; return accept; }
+            }
+            return reject;
+        }
+
+        // Gaveta de tags
+        Rectangle {
+            x: 0; width: 220px; background: #22282a;
+            visible: !root.note-open;
+            VerticalLayout {
+                padding-top: root.top;
+                padding-bottom: root.bottom;
+                Rectangle {
+                    height: 48px; background: #33332f;
+                    Text { x: 16px; text: "Organizar por tags"; color: #b4b4aa; font-size: 14px; }
+                }
+                Flickable {
+                    VerticalLayout {
+                        alignment: start;
+                        TagRow { text: "Todas as notas"; selected: root.active-tag == ""; clicked => { root.filter(""); root.drawer = false; } }
+                        for tag in root.tags: TagRow {
+                            text: "#" + tag; selected: root.active-tag == tag;
+                            clicked => { root.filter(tag); root.drawer = false; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Lista (desliza para a direita para revelar a gaveta)
+        Rectangle {
+            x: root.drawer ? 220px : 0px;
+            width: parent.width;
+            background: Theme.slate;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #000a;
+            visible: !root.note-open;
+            animate x { duration: 220ms; easing: ease-out; }
+
+            VerticalLayout {
+                padding-top: root.top + 5px;
+                padding-bottom: root.bottom + 5px;
+                padding-left: 5px;
+                padding-right: 5px;
+                spacing: 6px;
+                Flickable {
+                    VerticalLayout {
+                        alignment: start;
+                        for card[i] in root.cards: Rectangle {
+                            height: 200px;
+                            Paper {
+                                y: 5px; height: parent.height - 10px;
+                                Rectangle {
+                                    background: tap.pressed ? #0000000d : transparent;
+                                    tap := TouchArea { clicked => { root.open-note(card.id); } }
+                                }
+                                VerticalLayout {
+                                    x: 0; y: 22px; width: 62px; height: 60px; alignment: start;
+                                    Text { text: card.month; color: Theme.faded; font-size: 11px; font-weight: 700; horizontal-alignment: center; }
+                                    Text { text: card.day; color: Theme.faded; font-size: 20px; font-weight: 700; horizontal-alignment: center; }
+                                    Text { text: card.year; color: Theme.faded; font-size: 10px; horizontal-alignment: center; }
+                                }
+                                VerticalLayout {
+                                    x: 76px; y: 16px; width: parent.width - 90px; height: parent.height - 28px;
+                                    spacing: 6px;
+                                    alignment: start;
+                                    Text { text: card.preview; color: Theme.ink; font-size: 18px; wrap: word-wrap; overflow: elide; max-height: 108px; }
+                                    Text { text: card.meta; color: Theme.faded; font-size: 12px; font-italic: true; }
+                                }
+                            }
+                            if i > 0: Ring { x: 20px; y: -18px; }
+                            if i > 0: Ring { x: parent.width - 36px; y: -18px; }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Button { text: "Tags"; active: root.drawer; clicked => { root.drawer = !root.drawer; } }
+                    Text {
+                        horizontal-stretch: 1; horizontal-alignment: center; vertical-alignment: center;
+                        text: root.active-tag == "" ? "Caderno" : "#" + root.active-tag; color: #c3c9c6; overflow: elide;
+                    }
+                    Button { text: "+ Nova"; clicked => { root.drawer = false; root.new-note(); } }
+                }
+            }
+            // Com a gaveta aberta, tocar na lista a fecha.
+            if root.drawer: TouchArea { height: parent.height - root.bottom - 50px; y: 0; clicked => { root.drawer = false; } }
+        }
+
+        // Nota aberta
+        if root.note-open: Rectangle {
+            background: Theme.slate;
+            TouchArea { }
+            VerticalLayout {
+                padding-top: root.top + 5px;
+                padding-bottom: root.bottom + 5px;
+                padding-left: 5px;
+                padding-right: 5px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Button { text: "‹ Voltar"; clicked => { root.confirm-delete = false; root.close-note(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button {
+                        text: root.confirm-delete ? "Confirmar?" : "Excluir";
+                        clicked => {
+                            if (root.confirm-delete) { root.confirm-delete = false; root.delete-note(); }
+                            else { root.confirm-delete = true; }
+                        }
+                    }
+                    Button {
+                        text: root.editing ? "Visualizar" : "Editar";
+                        clicked => {
+                            root.confirm-delete = false;
+                            if (root.editing) { keys.focus(); root.preview(); } else { root.editing = true; }
+                        }
+                    }
+                }
+                if root.error != "": Text { text: root.error; color: #ffc9bd; wrap: word-wrap; }
+                Paper {
+                    vertical-stretch: 1;
+                    if root.editing: scroll := Flickable {
+                        x: 70px; y: 10px; width: parent.width - 80px; height: parent.height - 20px;
+                        viewport-height: max(self.height, input.preferred-height + 40px);
+                        input := TextInput {
+                            x: 0; y: 0; width: scroll.width; height: scroll.viewport-height;
+                            text <=> root.body;
+                            single-line: false;
+                            wrap: word-wrap;
+                            color: Theme.ink;
+                            font-size: 17px;
+                            selection-background-color: #c9b96b;
+                            text-cursor-width: 2px;
+                            edited => { root.changed(self.text); }
+                            cursor-position-changed(p) => {
+                                if (p.y + scroll.viewport-y > scroll.height - 40px) { scroll.viewport-y = scroll.height - 40px - p.y; }
+                                if (p.y + scroll.viewport-y < 0px) { scroll.viewport-y = -p.y; }
+                            }
+                            init => { self.focus(); }
+                        }
+                    }
+                    if !root.editing: Flickable {
+                        x: 70px; y: 14px; width: parent.width - 82px; height: parent.height - 24px;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 10px;
+                            for block in root.blocks: BlockView {
+                                block: block;
+                                toggle(line) => { root.toggle-task(line); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
