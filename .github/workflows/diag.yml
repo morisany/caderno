@@ -14,7 +14,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download build-7 -R "$GITHUB_REPOSITORY" -p caderno.apk -D antigo
-          gh run download 52286731175 -R "$GITHUB_REPOSITORY" -n caderno-apk -D novo
+          gh run download 52289319165 -R "$GITHUB_REPOSITORY" -n caderno-apk -D novo
       - name: assinaturas
         run: |
           BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
