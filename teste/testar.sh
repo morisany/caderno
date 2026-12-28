@@ -10,7 +10,10 @@ shot() {
 # Atualização por cima da versão que já está no celular.
 adb install antigo/caderno.apk
 adb install -r novo/caderno.apk
+sleep 15
+adb shell appops set --uid $P MANAGE_EXTERNAL_STORAGE allow
 adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow
+adb shell appops get $P MANAGE_EXTERNAL_STORAGE
 adb shell mkdir -p /sdcard/Cofre /sdcard/DCIM
 convert -size 640x360 gradient:'#6f9fc0'-'#2f4a5c' foto.png
 convert -size 640x360 gradient:'#c9a45c'-'#6b5328' camera.png
