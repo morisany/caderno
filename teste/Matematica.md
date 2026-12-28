@@ -12,3 +12,6 @@ $$x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}$$
 > Uma citação curta.
 
 Fim da nota #matematica
+
+Símbolos: → ≤ ∈ ℕ ℚ ★ ✓ ☐ 😀 ✅ 中
+![[sumiu.png]]
