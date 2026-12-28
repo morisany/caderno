@@ -15,6 +15,7 @@ jobs:
           path: teste.keystore
           key: chave-de-teste-v1
       - run: test -f teste.keystore || keytool -genkeypair -keystore teste.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 10000 -dname "CN=Caderno Teste"
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - run: cargo test --lib
       - run: ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME" cargo apk build --release --lib
       - uses: actions/upload-artifact@v4
