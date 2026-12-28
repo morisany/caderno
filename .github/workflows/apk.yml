@@ -20,16 +20,19 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - run: cargo test --lib
       - run: ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME" cargo apk build --release --lib
+      # Falha a compilação se o APK não puder ser instalado.
+      - run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)
+          "$BT"/apksigner verify -v target/release/apk/caderno.apk
+          "$BT"/zipalign -c 4 target/release/apk/caderno.apk
       - uses: actions/upload-artifact@v4
         with:
           name: caderno-apk
-          path: target/release/apk/*.apk
+          path: target/release/apk/caderno.apk
           if-no-files-found: error
       # Cada APK da versão principal vira um Release.
       - if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          apk=$(ls target/release/apk/*.apk | head -1)
-          cp "$apk" caderno.apk
-          gh release create "build-$GITHUB_RUN_NUMBER" caderno.apk --target "$GITHUB_SHA" --title "Caderno build $GITHUB_RUN_NUMBER" --notes "$(git log -1 --pretty=%s)" --latest
+          gh release create "build-$GITHUB_RUN_NUMBER" target/release/apk/caderno.apk --target "$GITHUB_SHA" --title "Caderno build $GITHUB_RUN_NUMBER" --notes "$(git log -1 --pretty=%s)" --latest
