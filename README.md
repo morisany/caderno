@@ -15,6 +15,9 @@ no armazenamento do aparelho (não na pasta privada do Obsidian).
 Limites: tabelas aparecem como texto, imagens e anexos não são exibidos, e renomear
 uma nota não atualiza os links que apontam para ela.
 
+## Baixar
+O APK mais recente fica em [Releases](../../releases/latest).
+
 ## Gerar o APK pelo GitHub
 Envie esta pasta (incluindo `.github`) para um repositório. Na aba **Actions**,
 abra a execução **APK** e baixe `caderno-apk` (ARM de 64 bits).
