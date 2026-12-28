@@ -8,7 +8,7 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download build-5 -R "$GITHUB_REPOSITORY" -p caderno.apk
+        run: gh release download build-7 -R "$GITHUB_REPOSITORY" -p caderno.apk
       - name: inspecionar
         run: |
           BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
