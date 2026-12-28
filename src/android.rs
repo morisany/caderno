@@ -18,6 +18,19 @@ fn with_env<T>(app: &AndroidApp, f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::e
     result.ok()
 }
 
+#[link(name = "android")]
+extern "C" {
+    fn ANativeWindow_setFrameRate(window: *mut std::ffi::c_void, frame_rate: f32, compatibility: i8) -> i32;
+}
+
+/// Pede a maior taxa da tela (90/120 Hz) para a rolagem ficar mais suave.
+pub fn prefer_high_frame_rate(app: &AndroidApp) {
+    if let Some(window) = app.native_window() {
+        // SAFETY: a janela continua válida enquanto `window` existir.
+        unsafe { ANativeWindow_setFrameRate(window.ptr().as_ptr().cast(), 120.0, 0) };
+    }
+}
+
 pub fn has_access(app: &AndroidApp) -> bool {
     with_env(app, |env, _| env.call_static_method("android/os/Environment", "isExternalStorageManager", "()Z", &[])?.z())
         .unwrap_or(false)

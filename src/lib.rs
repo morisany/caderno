@@ -1,11 +1,25 @@
+mod flow;
 mod markdown;
+mod math;
+mod pictures;
 mod vault;
 #[cfg(target_os = "android")]
 mod android;
 
 use chrono::{DateTime, Datelike, Local};
-use slint::{ComponentHandle, ModelRc, SharedString, StyledText, VecModel};
-use std::{cell::RefCell, collections::HashMap, fs, io, path::PathBuf, rc::Rc, time::SystemTime};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    fs, io,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::SystemTime,
+};
 use vault::{File, Open, Vault};
 
 slint::include_modules!();
@@ -21,6 +35,8 @@ pub struct Platform {
     pub storage: PathBuf,
     pub has_access: Box<dyn Fn() -> bool>,
     pub request_access: Box<dyn Fn()>,
+    /// Chamado a cada segundo.
+    pub tick: Box<dyn Fn()>,
 }
 
 #[derive(Default)]
@@ -31,6 +47,7 @@ struct State {
     open: Option<Open>,
     // resumo e tags de cada nota, válidos enquanto a data não mudar
     cache: HashMap<String, (SystemTime, String, Vec<String>)>,
+    pictures: pictures::Cache,
 }
 
 fn edited(time: SystemTime) -> String {
@@ -139,6 +156,7 @@ fn use_vault(ui: &App, state: &mut State, platform: &Platform, root: PathBuf) {
     state.vault = Some(Vault { root });
     state.folder.clear();
     state.cache.clear();
+    state.pictures.clear();
     ui.set_error("".into());
     ui.set_active_tag("".into());
     ui.set_screen(2);
@@ -157,20 +175,103 @@ fn start(ui: &App, state: &mut State, platform: &Platform) {
     }
 }
 
-fn render(ui: &App, body: &str) {
-    let blocks = markdown::parse(body)
-        .into_iter()
-        .map(|b| {
-            let rich = if b.kind == markdown::Kind::Code {
-                StyledText::from_plain_text(&b.text)
-            } else {
-                StyledText::from_markdown(&markdown::wikilinks(&b.text))
-                    .unwrap_or_else(|_| StyledText::from_plain_text(&b.text))
-            };
-            Block { kind: b.kind as i32, text: rich, line: b.line as i32, indent: b.indent as i32 }
-        })
-        .collect();
+/// Monta os blocos da visualização, já posicionados sobre as pautas.
+fn render(ui: &App, state: &mut State, body: &str) {
+    use markdown::Kind;
+    const G: f32 = flow::GRID;
+    let width = ui.get_content_width().max(200.0);
+    let scale = ui.window().scale_factor();
+    let note = state.open.as_ref().map(|o| o.rel.clone()).unwrap_or_default();
+    let State { vault, pictures, .. } = state;
+    let mut files = None;
+    let mut top = 0.0;
+    let mut blocks = Vec::new();
+    for b in markdown::parse(body) {
+        let marker = match b.kind {
+            Kind::Bullet => 20.0,
+            Kind::Numbered => 26.0,
+            Kind::Task | Kind::Done => 32.0,
+            Kind::Quote => 12.0,
+            _ => 0.0,
+        };
+        let left = b.indent as f32 * 14.0 + marker;
+        let space = width - left;
+        let mut out = Block { kind: b.kind as i32, line: b.line as i32, marker: b.marker.as_str().into(), left, y: top, height: G, ..Default::default() };
+        // Texto comum (ou aviso) quebrado sobre as pautas.
+        let text = |runs: Vec<markdown::Run>, size: f32, bold: bool| {
+            let (mut pieces, height) = flow::layout(runs, size, space, scale, bold);
+            for piece in &mut pieces {
+                piece.x += left;
+            }
+            (model(pieces), height)
+        };
+        let code = |source: &str| {
+            let (mut pieces, height) = flow::code(source, space);
+            for piece in &mut pieces {
+                piece.x += left;
+            }
+            (model(pieces), height)
+        };
+        match b.kind {
+            Kind::Blank | Kind::Rule => {}
+            Kind::Code => (out.pieces, out.height) = code(&b.text),
+            Kind::Math => match math::render(&b.text, true, 22.0, scale) {
+                Some(f) => {
+                    let k = (space / f.width).min(1.0);
+                    out.picture = f.image;
+                    out.picture_width = f.width * k;
+                    out.picture_height = f.height * k;
+                    out.picture_x = (width - f.width * k) / 2.0;
+                    out.height = ((f.height * k + 8.0) / G).ceil() * G;
+                }
+                None => {
+                    out.kind = Kind::Code as i32;
+                    (out.pieces, out.height) = code(&b.text);
+                }
+            },
+            Kind::Image => {
+                let path = vault.as_ref().and_then(|v| v.find_file(&note, &b.text, &mut files));
+                match path.and_then(|p| pictures.load(&p, (width * scale) as u32)) {
+                    Some(picture) => {
+                        let limit = width - 14.0;
+                        let shown = b.width.map_or(picture.width, |w| w as f32).min(limit).max(24.0);
+                        out.picture_width = shown;
+                        out.picture_height = shown * picture.height / picture.width.max(1.0);
+                        out.picture_x = (width - shown) / 2.0;
+                        out.picture = picture.image;
+                        out.height = ((out.picture_height + 20.0) / G).ceil() * G;
+                    }
+                    None => {
+                        let missing = format!("📎 {} (imagem não encontrada)", b.text);
+                        let style = markdown::Style { italic: true, ..Default::default() };
+                        (out.pieces, out.height) = text(vec![markdown::Run::Text(missing, style)], flow::BODY, false);
+                    }
+                }
+            }
+            kind => {
+                let size = match kind {
+                    Kind::H1 => 26.0,
+                    Kind::H2 => 23.0,
+                    Kind::H3 => 20.5,
+                    _ => flow::BODY,
+                };
+                let heading = matches!(kind, Kind::H1 | Kind::H2 | Kind::H3);
+                let mut runs = markdown::runs(&b.text);
+                if kind == Kind::Done {
+                    for run in &mut runs {
+                        if let markdown::Run::Text(_, style) = run {
+                            style.strike = true;
+                        }
+                    }
+                }
+                (out.pieces, out.height) = text(runs, size, heading);
+            }
+        }
+        top += out.height;
+        blocks.push(out);
+    }
     ui.set_blocks(model(blocks));
+    ui.set_blocks_height(top);
 }
 
 fn open_note(ui: &App, state: &mut State, rel: &str, editing: bool) {
@@ -180,7 +281,8 @@ fn open_note(ui: &App, state: &mut State, rel: &str, editing: bool) {
             state.open = Some(open);
             ui.set_error("".into());
             ui.set_note_title(vault::title(rel).into());
-            render(ui, &body);
+            ui.set_cursor_offset(-1);
+            render(ui, state, &body);
             ui.set_body(body.into());
             ui.set_editing(editing);
             ui.set_note_open(true);
@@ -210,6 +312,65 @@ fn rename(ui: &App, state: &mut State) {
     ui.set_note_title(vault::title(&open.rel).into());
 }
 
+/// Coloca `![[imagem]]` em uma linha própria e devolve a posição do cursor.
+fn insert_embed(body: &str, offset: i32, link: &str) -> (String, usize) {
+    let mut at = usize::try_from(offset).map_or(body.len(), |o| o.min(body.len()));
+    while !body.is_char_boundary(at) {
+        at -= 1;
+    }
+    let (before, after) = body.split_at(at);
+    let mut text = before.to_owned();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!("![[{link}]]"));
+    let cursor = text.len() + 1;
+    if !after.starts_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(after);
+    (text, cursor)
+}
+
+/// Procura as imagens e gera as miniaturas fora da thread da interface.
+fn load_gallery(ui: &App, roots: Vec<PathBuf>, generation: Arc<AtomicUsize>) {
+    let mine = generation.fetch_add(1, Ordering::SeqCst) + 1;
+    ui.set_thumbs(model(Vec::new()));
+    ui.set_gallery_loading(true);
+    ui.set_gallery_open(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let current = {
+            let generation = generation.clone();
+            move || generation.load(Ordering::SeqCst) == mine
+        };
+        let paths = pictures::recent(&roots, 60);
+        let names: Vec<String> = paths.iter().filter_map(|p| p.to_str().map(str::to_owned)).collect();
+        let still = current.clone();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if still() {
+                ui.set_gallery_loading(false);
+                ui.set_thumbs(model(names.into_iter().map(|p| Thumb { path: p.into(), ..Default::default() }).collect()));
+            }
+        });
+        for (row, path) in paths.iter().filter(|p| p.to_str().is_some()).enumerate() {
+            if !current() {
+                return;
+            }
+            let Some(buffer) = pictures::thumbnail(path, 240) else { continue };
+            let still = current.clone();
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                let thumbs = ui.get_thumbs();
+                if let Some(mut thumb) = thumbs.row_data(row).filter(|_| still()) {
+                    thumb.picture = slint::Image::from_rgba8(buffer);
+                    thumb.ready = true;
+                    thumbs.set_row_data(row, thumb);
+                }
+            });
+        }
+    });
+}
+
 pub fn build(platform: Platform) -> Result<App, slint::PlatformError> {
     let ui = App::new()?;
     let platform = Rc::new(platform);
@@ -224,7 +385,7 @@ pub fn build(platform: Platform) -> Result<App, slint::PlatformError> {
             ui.$setter(move |$($arg),*| {
                 let Some($ui) = weak.upgrade() else { return };
                 let $st = &mut *state.borrow_mut();
-                let _ = &$pf;
+                let _ = (&$pf, &$st);
                 $body
             });
         }};
@@ -254,14 +415,15 @@ pub fn build(platform: Platform) -> Result<App, slint::PlatformError> {
 
     on!(on_preview, |ui, st, pf| {
         rename(&ui, st);
-        render(&ui, &ui.get_body());
+        let body = ui.get_body();
+        render(&ui, st, &body);
         ui.set_editing(false);
     });
 
     on!(on_toggle_task, |ui, st, pf, line| {
         let body = markdown::toggle_task(&ui.get_body(), line as usize);
         save(&ui, st, &body);
-        render(&ui, &body);
+        render(&ui, st, &body);
         ui.set_body(body.into());
     });
 
@@ -349,6 +511,43 @@ pub fn build(platform: Platform) -> Result<App, slint::PlatformError> {
         refresh(&ui, st);
     });
 
+    on!(on_relayout, |ui, st, pf| {
+        if ui.get_note_open() && !ui.get_editing() {
+            let body = ui.get_body();
+            render(&ui, st, &body);
+        }
+    });
+
+    let generation = Arc::new(AtomicUsize::new(0));
+    let latest = generation.clone();
+    on!(on_open_gallery, |ui, st, pf| {
+        let Some(vault) = &st.vault else { return };
+        let mut roots: Vec<PathBuf> = ["DCIM", "Pictures", "Download"].iter().map(|d| pf.storage.join(d)).collect();
+        roots.push(vault.root.clone());
+        load_gallery(&ui, roots, latest.clone());
+    });
+    let latest = generation.clone();
+    on!(on_close_gallery, |ui, st, pf| {
+        latest.fetch_add(1, Ordering::SeqCst);
+        ui.set_gallery_open(false);
+        ui.set_thumbs(model(Vec::new()));
+    });
+    on!(on_pick_image, |ui, st, pf, path| {
+        generation.fetch_add(1, Ordering::SeqCst);
+        ui.set_gallery_open(false);
+        ui.set_thumbs(model(Vec::new()));
+        let (Some(vault), Some(open)) = (&st.vault, &st.open) else { return };
+        match vault.attach(&open.rel, Path::new(path.as_str())) {
+            Ok(link) => {
+                let (body, cursor) = insert_embed(&ui.get_body(), ui.get_cursor_offset(), &link);
+                save(&ui, st, &body);
+                ui.set_body(body.into());
+                ui.set_pending_cursor(cursor as i32);
+            }
+            Err(e) => show_error(&ui, "Não foi possível copiar a imagem", e),
+        }
+    });
+
     // Detecta quando a permissão é dada nas configurações do Android.
     let timer = Rc::new(slint::Timer::default());
     let weak = ui.as_weak();
@@ -356,6 +555,7 @@ pub fn build(platform: Platform) -> Result<App, slint::PlatformError> {
     timer.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
         let _ = &keep;
         let Some(ui) = weak.upgrade() else { return };
+        (platform.tick)();
         if ui.get_screen() == 0 && (platform.has_access)() {
             start(&ui, &mut state.borrow_mut(), &platform);
         }
@@ -371,6 +571,7 @@ pub fn run_desktop(storage: PathBuf) -> Result<(), slint::PlatformError> {
         storage,
         has_access: Box::new(|| true),
         request_access: Box::new(|| {}),
+        tick: Box::new(|| {}),
     })?
     .run()
 }
@@ -381,11 +582,24 @@ fn android_main(app: slint::android::AndroidApp) {
     let config = app.internal_data_path().expect("sem pasta interna").join("cofre.txt");
     slint::android::init(app.clone()).expect("falha ao iniciar o Slint");
     let asker = app.clone();
+    let painter = app.clone();
     let platform = Platform {
         config,
         storage: "/storage/emulated/0".into(),
         has_access: Box::new(move || android::has_access(&app)),
         request_access: Box::new(move || android::request_access(&asker)),
+        // A superfície pode ser recriada, por isso o pedido se repete.
+        tick: Box::new(move || android::prefer_high_frame_rate(&painter)),
     };
     build(platform).and_then(|ui| ui.run()).expect("falha no app");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn imagem_entra_em_linha_propria() {
+        assert_eq!(super::insert_embed("ab", 1, "f.png"), ("a\n![[f.png]]\nb".into(), 13));
+        assert_eq!(super::insert_embed("a\n", -1, "f.png").0, "a\n![[f.png]]\n");
+        assert_eq!(super::insert_embed("é", 1, "f.png").0, "![[f.png]]\né");
+    }
 }

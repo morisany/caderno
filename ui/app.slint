@@ -1,37 +1,81 @@
+import "fonts/CadernoSans-Regular.ttf";
+import "fonts/CadernoSans-SemiBold.ttf";
+import "fonts/CadernoSans-Bold.ttf";
+import "fonts/CadernoSans-Italic.ttf";
+import "fonts/CadernoSans-BoldItalic.ttf";
+
 export struct Folder { id: string, name: string }
 export struct Card { id: string, title: string, month: string, day: string, year: string, preview: string, meta: string }
-export struct Block { kind: int, text: styled-text, line: int, indent: int }
+export struct Piece {
+    x: length, y: length, w: length, h: length,
+    text: string, size: length,
+    bold: bool, italic: bool, strike: bool, code: bool, highlight: bool,
+    link: string,
+    picture: image, is-math: bool,
+}
+export struct Block {
+    kind: int, line: int, marker: string,
+    y: length, height: length, left: length,
+    pieces: [Piece],
+    picture: image, picture-x: length, picture-width: length, picture-height: length,
+}
+export struct Thumb { path: string, picture: image, ready: bool }
 
 global Theme {
-    out property <color> slate: #3f484b;
-    out property <color> paper: #e8e7cd;
-    out property <color> ink: #3b3b36;
-    out property <color> faded: #9c9a86;
-    out property <color> rule: #d5d3b6;
-    out property <color> margin: #d9a99a;
-    out property <color> drawer: #1b1b1b;
+    out property <color> ink: #353531;
+    out property <color> faded: #a3a18a;
+    out property <color> date: #aaa890;
+    out property <color> rule: #d6d5ba;
+    out property <color> accent: #c9a393;
+    out property <color> link: #35658c;
+    // O editor usa o mesmo espaçamento da visualização (pauta de 30px, letra de 19px).
+    out property <float> line-factor: 1.1087;
 }
 
-// Folha pautada com a linha vermelha da margem.
+component Texture inherits Image {
+    width: 100%;
+    height: 100%;
+    horizontal-tiling: repeat;
+    vertical-tiling: repeat;
+}
+
+// Folha de papel: textura, pautas que acompanham a rolagem e margem dupla.
 component Paper inherits Rectangle {
-    background: @linear-gradient(170deg, #eeedd5 0%, Theme.paper 60%, #e2e1c5 100%);
-    border-radius: 7px;
+    in property <length> scroll: 0px;
+    in property <length> rules-top: 10px;
+    in property <bool> ruled: true;
+    property <length> first: root.rules-top + 25px + root.scroll;
+    property <length> phase: root.first - floor(root.first / 30px) * 30px;
+    border-radius: 6px;
     clip: true;
-    for i in floor(self.height / 30px): Rectangle {
-        y: (i + 1) * 30px + 8px; height: 1px; background: Theme.rule;
-    }
-    Rectangle { x: 62px; width: 1px; background: Theme.margin; }
+    Texture { source: @image-url("img/papel.png"); }
+    for i in root.ruled ? ceil(root.height / 30px) : 0: Rectangle { y: root.phase + i * 30px; height: 1px; background: Theme.rule; }
+    Rectangle { x: 57px; width: 1px; background: #e5bcab; }
+    Rectangle { x: 60px; width: 1px; background: #edcfc0; }
+    Rectangle { y: 0px; height: 1px; background: #ffffffc0; }
+    Rectangle { y: parent.height - 2px; height: 2px; background: #6b694433; }
     @children
 }
 
-// Argola metálica que "prende" duas folhas.
+component Hole inherits Rectangle {
+    width: 14px;
+    height: 14px;
+    border-radius: 7px;
+    background: #24292b;
+    border-width: 1px;
+    border-color: #5f6462;
+}
+
+// Argola metálica que prende duas folhas.
 component Ring inherits Rectangle {
-    width: 16px; height: 36px;
-    Rectangle { y: 0; width: 16px; height: 13px; border-radius: 7px; background: #35372f; }
-    Rectangle { y: parent.height - self.height; width: 16px; height: 13px; border-radius: 7px; background: #35372f; }
+    width: 14px;
+    height: 40px;
+    Hole { x: 0px; y: 0px; }
+    Hole { x: 0px; y: 26px; }
+    Rectangle { x: 6px; y: 8px; width: 6px; height: 28px; border-radius: 3px; background: #00000045; }
     Rectangle {
-        x: 4px; y: 3px; width: 8px; height: parent.height - 6px; border-radius: 4px;
-        background: @linear-gradient(90deg, #55595a 0%, #f2f4f4 45%, #777b7c 100%);
+        x: 4px; y: 5px; width: 6px; height: 30px; border-radius: 3px;
+        background: @linear-gradient(90deg, #505456 0%, #cfd3d3 38%, #fafbfb 55%, #63676a 100%);
     }
 }
 
@@ -39,84 +83,184 @@ component Button inherits Rectangle {
     in property <string> text;
     in property <bool> active;
     callback clicked;
-    height: 36px;
-    min-width: label.preferred-width + 24px;
-    border-radius: 5px;
+    height: 38px;
+    min-width: label.preferred-width + 22px;
+    border-radius: 6px;
     border-width: 1px;
-    border-color: #222829;
-    background: touch.pressed || root.active ? #2b3233 : @linear-gradient(180deg, #5b6567 0%, #424a4c 100%);
-    label := Text { text: root.text; color: #e4e6e2; font-size: 14px; }
+    border-color: #1b1f21;
+    background: touch.pressed || root.active
+        ? @linear-gradient(180deg, #272d2f 0%, #394043 100%)
+        : @linear-gradient(180deg, #6b7579 0%, #535c60 49%, #484f53 51%, #3c4346 100%);
+    Rectangle { x: 5px; y: 1px; width: parent.width - 10px; height: 1px; background: #ffffff38; }
+    Text { y: (parent.height - self.height) / 2 - 1px; text: root.text; color: #000000a0; font-size: 16px; font-weight: 600; }
+    label := Text { text: root.text; color: #eef0ea; font-size: 16px; font-weight: 600; }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
+component Check inherits Path {
+    width: 15px; height: 12px;
+    stroke-width: 2.4px; viewbox-width: 15; viewbox-height: 12;
+    MoveTo { x: 1.5; y: 6.5; } LineTo { x: 5.5; y: 10; } LineTo { x: 13.5; y: 1.5; }
+}
+
+// Linha da gaveta: couro escuro com vinco.
 component TagRow inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
     callback clicked;
-    height: 42px;
-    background: touch.pressed ? #2c2c2c : Theme.drawer;
-    Text { x: 16px; text: root.text; color: #eee; font-size: 16px; width: parent.width - 52px; overflow: elide; }
-    if root.selected: Path {
-        x: parent.width - 30px; y: 15px; width: 14px; height: 11px;
-        stroke: white; stroke-width: 2px; viewbox-width: 14; viewbox-height: 11;
-        MoveTo { x: 1; y: 6; } LineTo { x: 5; y: 10; } LineTo { x: 13; y: 1; }
-    }
-    Rectangle { y: parent.height - 1px; height: 1px; background: #303030; }
+    height: 46px;
+    clip: true;
+    Texture { source: @image-url("img/couro.png"); }
+    Rectangle { background: touch.pressed ? #ffffff12 : transparent; }
+    Text { x: 18px; y: (parent.height - self.height) / 2; width: parent.width - 56px; text: root.text; color: #deded5; font-size: 18px; overflow: elide; }
+    if root.selected: Check { x: parent.width - 33px; y: 17px; stroke: #ffffff; }
+    Rectangle { y: parent.height - 2px; height: 1px; background: #070707; }
+    Rectangle { y: parent.height - 1px; height: 1px; background: #ffffff17; }
     touch := TouchArea { clicked => { root.clicked(); } }
-}
-
-component BlockView inherits HorizontalLayout {
-    in property <Block> block;
-    callback toggle(int);
-    callback link(string);
-    property <bool> is-task: block.kind == 5 || block.kind == 6;
-    spacing: 8px;
-    padding-left: block.indent * 12px;
-    if block.kind == 4: Text { text: "•"; color: Theme.ink; font-size: 18px; vertical-alignment: top; }
-    if root.is-task: Rectangle {
-        width: 28px; height: 28px;
-        Rectangle {
-            width: 18px; height: 18px; border-radius: 3px; border-width: 1.5px; border-color: #77765f;
-            if root.block.kind == 6: Path {
-                stroke: Theme.ink; stroke-width: 2px; viewbox-width: 18; viewbox-height: 18;
-                MoveTo { x: 4; y: 9; } LineTo { x: 8; y: 13; } LineTo { x: 14; y: 4; }
-            }
-        }
-        TouchArea { clicked => { root.toggle(root.block.line); } }
-    }
-    if block.kind == 7: Rectangle { width: 3px; background: Theme.margin; }
-    if block.kind == 9: Rectangle { height: 2px; background: #b9b79a; }
-    if block.kind != 9: Rectangle {
-        horizontal-stretch: 1;
-        background: root.block.kind == 8 ? #00000012 : transparent;
-        border-radius: 4px;
-        VerticalLayout {
-            padding: root.block.kind == 8 ? 8px : 0px;
-            StyledText {
-                text: root.block.text;
-                default-color: root.block.kind == 6 || root.block.kind == 7 ? #77765f : Theme.ink;
-                default-font-size: root.block.kind == 1 ? 25px : root.block.kind == 2 ? 21px : root.block.kind == 3 ? 18px : root.block.kind == 8 ? 14px : 17px;
-                default-font-family: root.block.kind == 8 ? "monospace" : "";
-                link-color: #3a648c;
-                link-clicked(url) => { root.link(url); }
-            }
-        }
-    }
 }
 
 component Field inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> hint;
+    in property <length> inset: 12px;
     callback accepted;
-    height: 40px;
-    background: #f4f3df;
-    border-radius: 5px;
-    if input.text == "" && input.preedit-text == "": Text { x: 10px; text: root.hint; color: Theme.faded; }
+    height: 42px;
+    border-radius: 6px;
+    clip: true;
+    Texture { source: @image-url("img/papel.png"); }
+    if input.text == "" && input.preedit-text == "": Text {
+        x: root.inset; y: (parent.height - self.height) / 2; text: root.hint; color: Theme.faded; font-size: 18px;
+    }
     input := TextInput {
-        x: 10px; width: parent.width - 20px; height: 24px;
-        color: Theme.ink; font-size: 17px; single-line: true;
+        x: root.inset; y: (parent.height - self.height) / 2; width: parent.width - root.inset - 10px; height: 26px;
+        color: Theme.ink; font-size: 19px; font-weight: 600; single-line: true;
         accepted => { root.accepted(); }
     }
+}
+
+component PieceView inherits Rectangle {
+    in property <Piece> piece;
+    // falso dentro de um bloco de código, que já tem o próprio fundo
+    in property <bool> boxed;
+    callback link(string);
+    x: piece.x;
+    y: piece.y;
+    width: piece.w;
+    height: piece.h;
+    if piece.highlight: Rectangle { x: -1px; width: parent.width + 2px; background: #f4e06a80; border-radius: 3px; }
+    if piece.code && root.boxed: Rectangle { x: -2px; y: 1px; width: parent.width + 4px; height: parent.height - 2px; background: #6b68401c; border-radius: 3px; }
+    if piece.is-math: Image { width: 100%; height: 100%; source: piece.picture; image-fit: fill; }
+    if !piece.is-math: Text {
+        x: 0px; y: 0px; width: parent.width + 6px;
+        text: piece.text;
+        color: piece.link != "" ? Theme.link : Theme.ink;
+        font-size: piece.size;
+        font-family: piece.code ? "monospace" : "Caderno Sans";
+        font-weight: piece.bold ? 700 : 400;
+        font-italic: piece.italic;
+        vertical-alignment: top;
+        wrap: no-wrap;
+    }
+    if piece.strike: Rectangle { y: parent.height * 0.56; height: 1.3px; background: Theme.ink; }
+    if piece.link != "": Rectangle { y: parent.height - 4px; height: 1px; background: Theme.link; }
+    if piece.link != "": TouchArea { clicked => { root.link(piece.link); } }
+}
+
+component BlockView inherits Rectangle {
+    in property <Block> block;
+    callback toggle(int);
+    callback link(string);
+    y: block.y;
+    height: block.height;
+    // código e tabelas
+    if block.kind == 8: Rectangle { x: block.left - 4px; y: 2px; width: parent.width - block.left + 4px; height: parent.height - 4px; background: #6b684016; border-radius: 5px; }
+    if block.kind == 7: Rectangle { x: block.left - 12px; width: 3px; background: Theme.accent; }
+    if block.kind == 4: Rectangle { x: block.left - 15px; y: 13px; width: 7px; height: 7px; border-radius: 3.5px; background: Theme.ink; }
+    if block.kind == 12: Text { x: block.left - self.preferred-width - 6px; y: 1.5px; text: block.marker; color: Theme.ink; font-size: 19px; }
+    if block.kind == 5 || block.kind == 6: Rectangle {
+        x: block.left - 34px; y: 0px; width: 32px; height: 30px;
+        Rectangle {
+            x: 4px; y: 6px; width: 19px; height: 19px; border-radius: 4px; border-width: 1.5px; border-color: #83826b;
+            background: #ffffff55;
+        }
+        if block.kind == 6: Check { x: 7px; y: 9px; stroke: #4d6a3a; }
+        TouchArea { clicked => { root.toggle(block.line); } }
+    }
+    if block.kind == 9: Rectangle { y: 14px; height: 1px; background: #a9a78a; }
+    if block.kind == 9: Rectangle { y: 15px; height: 1px; background: #ffffffc0; }
+    // foto colada na folha
+    if block.kind == 11 && block.picture-width > 0: Rectangle {
+        x: block.picture-x - 6px; y: (parent.height - block.picture-height - 12px) / 2 + 2px;
+        width: block.picture-width + 12px; height: block.picture-height + 12px;
+        background: #00000030; border-radius: 3px;
+    }
+    if block.kind == 11 && block.picture-width > 0: Rectangle {
+        x: block.picture-x - 6px; y: (parent.height - block.picture-height - 12px) / 2;
+        width: block.picture-width + 12px; height: block.picture-height + 12px;
+        background: #fcfbf4; border-radius: 3px;
+        Image { x: 6px; y: 6px; width: block.picture-width; height: block.picture-height; source: block.picture; image-fit: fill; }
+    }
+    if block.kind == 10 && block.picture-width > 0: Image {
+        x: block.picture-x; y: (parent.height - block.picture-height) / 2;
+        width: block.picture-width; height: block.picture-height; source: block.picture; image-fit: fill;
+    }
+    for piece in block.pieces: PieceView { piece: piece; boxed: block.kind != 8; link(url) => { root.link(url); } }
+}
+
+component FolderRow inherits Rectangle {
+    in property <string> name;
+    callback clicked;
+    height: 58px;
+    Rectangle { x: 6px; y: 3px; width: 92px; height: 16px; border-radius: 6px; background: #c4b586; }
+    Rectangle {
+        y: 10px; height: 45px; border-radius: 6px;
+        background: touch.pressed ? @linear-gradient(180deg, #b3a372 0%, #a39363 100%) : @linear-gradient(180deg, #d5c99b 0%, #b8a878 100%);
+        Rectangle { x: 5px; y: 1px; width: parent.width - 10px; height: 1px; background: #ffffff70; }
+        Text { x: 16px; y: (parent.height - self.height) / 2; width: parent.width - 50px; text: root.name; color: #3a3320; font-size: 19px; font-weight: 600; overflow: elide; }
+        Path {
+            x: parent.width - 24px; y: 16px; width: 8px; height: 13px; stroke: #5b5134; stroke-width: 2.2px; viewbox-width: 8; viewbox-height: 13;
+            MoveTo { x: 1; y: 1; } LineTo { x: 7; y: 6.5; } LineTo { x: 1; y: 12; }
+        }
+        touch := TouchArea { clicked => { root.clicked(); } }
+    }
+}
+
+component Clock inherits Rectangle {
+    width: 15px; height: 30px;
+    Rectangle { y: 10px; width: 11px; height: 11px; border-radius: 5.5px; border-width: 1.3px; border-color: Theme.faded; }
+    Rectangle { x: 5px; y: 13px; width: 1.3px; height: 3px; background: Theme.faded; }
+    Rectangle { x: 5px; y: 15px; width: 3px; height: 1.3px; background: Theme.faded; }
+}
+
+component NoteCard inherits Rectangle {
+    in property <Card> card;
+    in property <bool> ringed;
+    callback clicked;
+    height: 226px;
+    Rectangle { y: 7px; height: 216px; border-radius: 7px; background: #00000055; }
+    Paper {
+        y: 5px; height: 216px; rules-top: 14px;
+        Rectangle { background: tap.pressed ? #00000010 : transparent; }
+        VerticalLayout {
+            x: 0px; y: 32px; width: 57px; height: self.preferred-height; alignment: start; spacing: -3px;
+            Text { text: card.month; color: Theme.date; font-size: 12px; font-weight: 700; horizontal-alignment: center; }
+            Text { text: card.day; color: Theme.date; font-size: 22px; font-weight: 700; horizontal-alignment: center; }
+            Text { text: card.year; color: Theme.date; font-size: 11px; font-weight: 700; horizontal-alignment: center; }
+        }
+        VerticalLayout {
+            x: 68px; y: 14px; width: parent.width - 80px; height: self.preferred-height; alignment: start;
+            Text { height: 30px; vertical-alignment: top; text: card.title; color: Theme.ink; font-size: 19px; font-weight: 600; line-height-factor: Theme.line-factor; overflow: elide; }
+            Text { text: card.preview; color: Theme.ink; font-size: 19px; line-height-factor: Theme.line-factor; wrap: word-wrap; overflow: elide; height: 120px; vertical-alignment: top; }
+            HorizontalLayout {
+                height: 30px; spacing: 3px;
+                Clock { }
+                Text { text: card.meta; color: Theme.faded; font-size: 14px; font-italic: true; vertical-alignment: center; }
+            }
+        }
+        tap := TouchArea { clicked => { root.clicked(); } }
+    }
+    if root.ringed: Ring { x: 18px; y: -20px; }
+    if root.ringed: Ring { x: parent.width - 32px; y: -20px; }
 }
 
 export component App inherits Window {
@@ -132,6 +276,7 @@ export component App inherits Window {
     in-out property <bool> new-folder-open;
     in property <[string]> tags;
     in property <[Block]> blocks;
+    in property <length> blocks-height;
     in-out property <string> active-tag;
     in-out property <string> body;
     in-out property <bool> note-open;
@@ -139,6 +284,14 @@ export component App inherits Window {
     in-out property <string> error;
     in-out property <bool> drawer;
     in-out property <bool> confirm-delete;
+    in-out property <bool> gallery-open;
+    in property <bool> gallery-loading;
+    in property <[Thumb]> thumbs;
+    // posição do cursor no editor, para inserir imagens
+    in-out property <int> cursor-offset: -1;
+    in-out property <int> pending-cursor: -1;
+    // largura disponível para o texto de uma nota
+    out property <length> content-width: self.width - 90px;
 
     callback open-note(string);
     callback new-note();
@@ -159,22 +312,31 @@ export component App inherits Window {
     callback pick-cancel();
     callback grant();
     callback open-link(string);
-    changed folder => { list.viewport-y = 0; }
+    callback relayout();
+    callback open-gallery();
+    callback close-gallery();
+    callback pick-image(string);
+
+    changed folder => { list.content-y = 0; }
+    changed content-width => { root.relayout(); }
 
     title: "Caderno";
     preferred-width: 390px;
     preferred-height: 720px;
-    background: Theme.slate;
+    default-font-family: "Caderno Sans";
+    background: #373f42;
 
     property <length> keyboard: self.virtual-keyboard-size.height > 0 ? max(0px, self.height - self.virtual-keyboard-position.y) : 0px;
     property <length> top: self.safe-area-insets.top;
     property <length> bottom: max(self.safe-area-insets.bottom, root.keyboard);
+    property <length> drawer-width: min(270px, self.width * 0.6);
 
     forward-focus: keys;
     keys := FocusScope {
         // Botão Voltar do Android (e Esc no computador).
         capture-key-pressed(e) => {
             if (e.text == Key.Back || e.text == Key.Escape) {
+                if (root.gallery-open) { root.close-gallery(); return accept; }
                 if (root.note-open) { root.confirm-delete = false; root.close-note(); return accept; }
                 if (root.drawer) { root.drawer = false; return accept; }
                 if (root.new-folder-open) { root.new-folder-open = false; return accept; }
@@ -186,14 +348,16 @@ export component App inherits Window {
 
         // Gaveta de tags
         Rectangle {
-            x: 0; width: 220px; background: #22282a;
             visible: !root.note-open;
+            x: 0px; width: root.drawer-width; background: #22282a;
             VerticalLayout {
                 padding-top: root.top;
                 padding-bottom: root.bottom;
                 Rectangle {
-                    height: 48px; background: #33332f;
-                    Text { x: 16px; text: "Organizar por tags"; color: #b4b4aa; font-size: 14px; }
+                    height: 56px;
+                    background: @linear-gradient(180deg, #363730 0%, #2b2c27 100%);
+                    Text { x: 18px; y: (parent.height - self.height) / 2; text: "Organizar por tags"; color: #a2a293; font-size: 16px; }
+                    Rectangle { y: parent.height - 1px; height: 1px; background: #090909; }
                 }
                 Flickable {
                     VerticalLayout {
@@ -211,94 +375,59 @@ export component App inherits Window {
 
         // Lista (desliza para a direita para revelar a gaveta)
         Rectangle {
-            x: root.drawer ? 220px : 0px;
-            width: parent.width;
-            background: Theme.slate;
-            drop-shadow-blur: 14px;
-            drop-shadow-color: #000a;
             visible: !root.note-open;
-            animate x { duration: 220ms; easing: ease-out; }
+            x: root.drawer ? root.drawer-width : 0px;
+            width: parent.width;
+            animate x { duration: 240ms; easing: ease-out; }
+            // sombra sobre a gaveta (um degradê é bem mais leve que desfoque)
+            Rectangle { x: -14px; width: 14px; background: @linear-gradient(90deg, #00000000 0%, #00000080 100%); }
+            Rectangle { clip: true; Texture { source: @image-url("img/fundo.png"); } }
 
             VerticalLayout {
-                padding-top: root.top + 5px;
-                padding-bottom: root.bottom + 5px;
+                padding-top: root.top + 3px;
+                padding-bottom: root.bottom + 6px;
                 padding-left: 5px;
                 padding-right: 5px;
                 spacing: 6px;
                 if root.folder != "" && root.active-tag == "": HorizontalLayout {
-                    spacing: 6px;
+                    spacing: 8px;
                     Button { text: "‹ Voltar"; clicked => { root.folder-up(); } }
-                    Text { horizontal-stretch: 1; vertical-alignment: center; text: root.folder; color: #e4e6e2; overflow: elide; }
+                    Text { horizontal-stretch: 1; vertical-alignment: center; text: root.folder; color: #dfe2dc; font-size: 17px; overflow: elide; }
                 }
-                if root.error != "" && !root.note-open: Text { text: root.error; color: #ffc9bd; wrap: word-wrap; }
+                if root.error != "": Text { text: root.error; color: #ffc9bd; wrap: word-wrap; }
                 list := Flickable {
                     VerticalLayout {
                         alignment: start;
-                        for folder in root.folders: Rectangle {
-                            height: 52px;
-                            Rectangle {
-                                y: 3px; height: 46px; border-radius: 6px;
-                                background: ft.pressed ? #9d8f68 : @linear-gradient(180deg, #c9bb8e 0%, #b2a375 100%);
-                                Rectangle { x: 14px; y: 14px; width: 12px; height: 6px; border-radius: 2px; background: #5d5438; }
-                                Rectangle { x: 14px; y: 18px; width: 24px; height: 15px; border-radius: 2px; background: #5d5438; }
-                                Text { x: 50px; width: parent.width - 80px; text: folder.name; color: #2f2b1d; font-size: 17px; overflow: elide; }
-                                Text { x: parent.width - 24px; text: "›"; color: #2f2b1d; font-size: 22px; }
-                                ft := TouchArea { clicked => { root.open-folder(folder.id); } }
-                            }
-                        }
+                        for folder in root.folders: FolderRow { name: folder.name; clicked => { root.open-folder(folder.id); } }
                         if root.cards.length == 0 && root.folders.length == 0: Text {
-                            text: "Nenhuma nota aqui.\nToque em + Nota."; color: #c3c9c6; horizontal-alignment: center;
+                            text: "Nenhuma nota aqui.\nToque em + Nota."; color: #c3c9c6; font-size: 17px; horizontal-alignment: center;
                         }
-                        for card[i] in root.cards: Rectangle {
-                            height: 200px;
-                            Paper {
-                                y: 5px; height: parent.height - 10px;
-                                Rectangle {
-                                    background: tap.pressed ? #0000000d : transparent;
-                                    tap := TouchArea { clicked => { root.open-note(card.id); } }
-                                }
-                                VerticalLayout {
-                                    x: 0; y: 22px; width: 62px; height: 60px; alignment: start;
-                                    Text { text: card.month; color: Theme.faded; font-size: 11px; font-weight: 700; horizontal-alignment: center; }
-                                    Text { text: card.day; color: Theme.faded; font-size: 20px; font-weight: 700; horizontal-alignment: center; }
-                                    Text { text: card.year; color: Theme.faded; font-size: 10px; horizontal-alignment: center; }
-                                }
-                                VerticalLayout {
-                                    x: 76px; y: 16px; width: parent.width - 90px; height: parent.height - 28px;
-                                    spacing: 6px;
-                                    alignment: start;
-                                    Text { text: card.title; color: Theme.ink; font-size: 19px; font-weight: 700; overflow: elide; }
-                                    Text { text: card.preview; color: Theme.ink; font-size: 16px; wrap: word-wrap; overflow: elide; max-height: 80px; }
-                                    Text { text: card.meta; color: Theme.faded; font-size: 12px; font-italic: true; }
-                                }
-                            }
-                            if i > 0: Ring { x: 20px; y: -18px; }
-                            if i > 0: Ring { x: parent.width - 36px; y: -18px; }
-                        }
+                        for card[i] in root.cards: NoteCard { card: card; ringed: i > 0; clicked => { root.open-note(card.id); } }
                     }
                 }
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: 7px;
                     Button { text: "Tags"; active: root.drawer; clicked => { root.drawer = !root.drawer; } }
                     Text {
                         horizontal-stretch: 1; horizontal-alignment: center; vertical-alignment: center;
-                        text: root.active-tag == "" ? "Caderno" : "#" + root.active-tag; color: #c3c9c6; overflow: elide;
+                        text: root.active-tag == "" ? "Caderno" : "#" + root.active-tag; color: #bcc2bf; font-size: 17px; overflow: elide;
                     }
                     Button { text: "+ Pasta"; clicked => { root.drawer = false; root.name-input = ""; root.new-folder-open = true; } }
                     Button { text: "+ Nota"; clicked => { root.drawer = false; root.new-note(); } }
                 }
             }
             // Com a gaveta aberta, tocar na lista a fecha.
-            if root.drawer: TouchArea { height: parent.height - root.bottom - 50px; y: 0; clicked => { root.drawer = false; } }
+            if root.drawer: TouchArea { height: parent.height - root.bottom - 52px; y: 0px; clicked => { root.drawer = false; } }
         }
 
         // Nota aberta
         if root.note-open: Rectangle {
-            background: Theme.slate;
+            clip: true;
+            Texture { source: @image-url("img/fundo.png"); }
             TouchArea { }
             VerticalLayout {
-                padding-top: root.top + 5px;
-                padding-bottom: root.bottom + 5px;
+                padding-top: root.top + 4px;
+                padding-bottom: root.bottom + 6px;
                 padding-left: 5px;
                 padding-right: 5px;
                 spacing: 6px;
@@ -313,6 +442,7 @@ export component App inherits Window {
                             else { root.confirm-delete = true; }
                         }
                     }
+                    if root.editing: Button { text: "+ Imagem"; clicked => { root.confirm-delete = false; keys.focus(); root.open-gallery(); } }
                     Button {
                         text: root.editing ? "Visualizar" : "Editar";
                         clicked => {
@@ -322,35 +452,55 @@ export component App inherits Window {
                     }
                 }
                 if root.error != "": Text { text: root.error; color: #ffc9bd; wrap: word-wrap; }
-                Field { text <=> root.note-title; hint: "Nome da nota"; accepted => { keys.focus(); } }
-                Paper {
+                Field { inset: 68px; text <=> root.note-title; hint: "Nome da nota"; accepted => { keys.focus(); }
+                    Rectangle { x: 57px; width: 1px; background: #e5bcab; }
+                    Rectangle { x: 60px; width: 1px; background: #edcfc0; }
+                }
+                if root.editing: Paper {
                     vertical-stretch: 1;
-                    if root.editing: scroll := Flickable {
-                        x: 70px; y: 10px; width: parent.width - 80px; height: parent.height - 20px;
-                        viewport-height: max(self.height, input.preferred-height + 40px);
+                    scroll: editor.content-y;
+                    editor := Flickable {
+                        x: 68px; y: 0px; width: parent.width - 78px; height: parent.height;
+                        content-height: max(self.height, input.preferred-height + 80px);
                         input := TextInput {
-                            x: 0; y: 0; width: scroll.width; height: scroll.viewport-height;
+                            x: 0px; y: 10px; width: editor.width; height: editor.content-height - 10px;
                             text <=> root.body;
                             single-line: false;
                             wrap: word-wrap;
+                            vertical-alignment: TextVerticalAlignment.top;
                             color: Theme.ink;
-                            font-size: 17px;
-                            selection-background-color: #c9b96b;
+                            font-size: 19px;
+                            line-height-factor: Theme.line-factor;
+                            selection-background-color: #d8c573;
                             text-cursor-width: 2px;
                             edited => { root.changed(self.text); }
                             cursor-position-changed(p) => {
-                                if (p.y + scroll.viewport-y > scroll.height - 40px) { scroll.viewport-y = scroll.height - 40px - p.y; }
-                                if (p.y + scroll.viewport-y < 0px) { scroll.viewport-y = -p.y; }
+                                root.cursor-offset = self.cursor-position-byte-offset;
+                                if (p.y + 10px + editor.content-y > editor.height - 60px) { editor.content-y = editor.height - 70px - p.y; }
+                                if (p.y + 10px + editor.content-y < 0px) { editor.content-y = -p.y - 10px; }
+                            }
+                            property <int> wanted: root.pending-cursor;
+                            changed wanted => {
+                                if (self.wanted >= 0) {
+                                    self.set-selection-offsets(self.wanted, self.wanted);
+                                    root.pending-cursor = -1;
+                                }
                             }
                             init => { self.focus(); }
                         }
                     }
-                    if !root.editing: Flickable {
-                        x: 70px; y: 14px; width: parent.width - 82px; height: parent.height - 24px;
-                        VerticalLayout {
-                            alignment: start;
-                            spacing: 10px;
+                }
+                if !root.editing: Paper {
+                    vertical-stretch: 1;
+                    scroll: view.content-y;
+                    view := Flickable {
+                        x: 68px; y: 0px; width: parent.width - 78px; height: parent.height;
+                        content-width: self.width;
+                        content-height: max(self.height, root.blocks-height + 80px);
+                        Rectangle {
+                            x: 0px; y: 10px; width: view.width; height: root.blocks-height;
                             for block in root.blocks: BlockView {
+                                x: 0px; width: view.width;
                                 block: block;
                                 toggle(line) => { root.toggle-task(line); }
                                 link(url) => { root.open-link(url); }
@@ -361,9 +511,41 @@ export component App inherits Window {
             }
         }
 
+        // Galeria: imagens do celular e do cofre
+        if root.gallery-open: Rectangle {
+            clip: true;
+            Texture { source: @image-url("img/fundo.png"); }
+            TouchArea { }
+            VerticalLayout {
+                padding: 6px; padding-top: root.top + 6px; padding-bottom: root.bottom + 6px; spacing: 8px;
+                HorizontalLayout {
+                    Text { horizontal-stretch: 1; vertical-alignment: center; text: "  Escolher imagem"; color: #eef0ea; font-size: 20px; font-weight: 600; }
+                    Button { text: "Cancelar"; clicked => { root.close-gallery(); } }
+                }
+                if root.thumbs.length == 0: Text {
+                    text: root.gallery-loading ? "Procurando imagens…" : "Nenhuma imagem em DCIM, Pictures, Download ou no cofre.";
+                    color: #c3c9c6; font-size: 17px; wrap: word-wrap; horizontal-alignment: center;
+                }
+                grid := Flickable {
+                    property <length> cell: self.width / 3;
+                    content-height: max(self.height, ceil(root.thumbs.length / 3) * self.cell);
+                    for thumb[i] in root.thumbs: Rectangle {
+                        x: mod(i, 3) * grid.cell; y: floor(i / 3) * grid.cell; width: grid.cell; height: grid.cell;
+                        Rectangle {
+                            x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
+                            background: #fcfbf4; border-radius: 3px;
+                            if thumb.ready: Image { x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px; source: thumb.picture; image-fit: cover; }
+                            if !thumb.ready: Text { text: "…"; color: Theme.faded; font-size: 24px; }
+                        }
+                        TouchArea { clicked => { root.pick-image(thumb.path); } }
+                    }
+                }
+            }
+        }
+
         // Nome da nova pasta
         if root.new-folder-open: Rectangle {
-            background: #000a;
+            background: #000000b0;
             TouchArea { clicked => { root.new-folder-open = false; } }
             VerticalLayout {
                 padding: 24px; padding-top: root.top + 80px; alignment: start; spacing: 10px;
@@ -374,18 +556,19 @@ export component App inherits Window {
 
         // Permissão e escolha do cofre
         if root.screen != 2: Rectangle {
-            background: Theme.slate;
+            clip: true;
+            Texture { source: @image-url("img/fundo.png"); }
             TouchArea { }
             VerticalLayout {
-                padding: 10px; padding-top: root.top + 10px; padding-bottom: root.bottom + 10px; spacing: 8px;
+                padding: 8px; padding-top: root.top + 8px; padding-bottom: root.bottom + 8px; spacing: 8px;
                 if root.screen == 0: Paper {
                     VerticalLayout {
                         padding: 20px; padding-left: 74px; spacing: 14px; alignment: center;
-                        Text { text: "Para abrir o seu cofre, permita o acesso a todos os arquivos."; color: Theme.ink; font-size: 18px; wrap: word-wrap; }
+                        Text { text: "Para abrir o seu cofre, permita o acesso a todos os arquivos."; color: Theme.ink; font-size: 20px; wrap: word-wrap; }
                         Button { text: "Permitir acesso"; clicked => { root.grant(); } }
                     }
                 }
-                if root.screen == 1: Text { text: "Escolha a pasta do cofre"; color: white; font-size: 20px; }
+                if root.screen == 1: Text { text: "Escolha a pasta do cofre"; color: #ffffff; font-size: 22px; font-weight: 600; }
                 if root.screen == 1: Text { text: root.picker-path; color: #c3c9c6; wrap: word-wrap; }
                 if root.screen == 1: HorizontalLayout {
                     spacing: 6px;
@@ -405,5 +588,8 @@ export component App inherits Window {
                 if root.screen == 1: Button { text: "Criar cofre aqui"; clicked => { root.pick-create(root.name-input); } }
             }
         }
+
+        // Faixa preta atrás da barra de status, como na referência
+        Rectangle { y: 0px; height: root.top; background: #0b0b0b; }
     }
 }
