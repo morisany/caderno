@@ -19,6 +19,10 @@ preparar() {
 
 adb root; adb wait-for-device; sleep 5
 adb push Cofre /sdcard/
+# O emulador recém-ligado costuma abrir o aviso de "não está respondendo" por cima.
+adb shell settings put global hide_error_dialogs 1
+sleep 60
+adb shell input keyevent KEYCODE_HOME
 for volta in 1 2; do
   for v in antigo novo semcache; do
     adb uninstall $P > /dev/null 2>&1
