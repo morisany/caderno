@@ -66,7 +66,7 @@ fn main() {
 
     let base = std::env::temp_dir().join(format!("caderno-demo-{}", std::process::id()));
     let root = base.join("Cofre");
-    for dir in ["Escola", "Trabalho"] {
+    for dir in ["Escola/Ciências/Provas", "Trabalho"] {
         std::fs::create_dir_all(root.join(dir)).unwrap();
     }
     std::fs::create_dir_all(base.join("DCIM")).unwrap();
@@ -89,7 +89,8 @@ fn main() {
         "## Conjuntos\nOs racionais $\\mathbb{Q}$ e os reais $\\mathbb{R}$. A razão $\\frac{a}{b}$ com $b \\neq 0$ custa R$ 10.\n\n$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$\n\n$$\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}$$\n\n### Foto da aula\n![[Pasted image 2026.png|260]]\n\n![[sumiu.png]]\nFim da nota #matemática",
     )
     .unwrap();
-    std::fs::write(root.join("Escola/Biologia.md"), "Células #escola").unwrap();
+    std::fs::write(root.join("Escola/Ciências/Biologia.md"), "Células #escola").unwrap();
+    std::fs::write(root.join("Escola/Ciências/Física.md"), "Movimento uniforme #escola").unwrap();
     std::fs::write(base.join("cofre.txt"), root.display().to_string()).unwrap();
 
     let ui = caderno::build(caderno::Platform {
@@ -104,6 +105,11 @@ fn main() {
     window.set_size(slint::PhysicalSize::new(780, 1600));
     ui.show().unwrap();
     screen.shot("lista");
+    ui.invoke_toggle_folder("Escola".into());
+    ui.invoke_toggle_folder("Escola/Ciências".into());
+    ui.invoke_toggle_folder("Escola/Ciências/Provas".into());
+    screen.shot("arvore");
+    ui.invoke_toggle_folder("Escola".into());
     ui.set_drawer(true);
     screen.shot("gaveta");
     ui.set_drawer(false);

@@ -5,6 +5,10 @@ App de notas em Markdown para Android, feito em Rust + Slint.
 ## Recursos
 - Abre um **cofre**: uma pasta com arquivos `.md` e subpastas, como no Obsidian
 - Ler, editar, renomear e criar notas e pastas
+- Pastas em árvore: tocar abre ou fecha a pasta ali mesmo; "+ Nota" e "+ Pasta" criam
+  dentro da última pasta aberta
+- Deslizar para a direita abre as tags (comece um pouco longe da borda, que é o
+  gesto de voltar do Android)
 - Excluir move a nota para `.trash` dentro do cofre
 - Tags `#tag` e da propriedade `tags`; `[[links]]`; tarefas marcáveis
 - Fórmulas LaTeX (`$...$` no meio do texto e `$$...$$` em bloco)

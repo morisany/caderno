@@ -10,7 +10,7 @@ use chrono::{DateTime, Datelike, Local};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
@@ -25,7 +25,7 @@ use vault::{File, Open, Vault};
 slint::include_modules!();
 
 const MONTHS: [&str; 12] = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"];
-const MAX_CARDS: usize = 300;
+const MAX_ROWS: usize = 2000;
 
 /// O que muda entre Android e computador.
 pub struct Platform {
@@ -42,7 +42,10 @@ pub struct Platform {
 #[derive(Default)]
 struct State {
     vault: Option<Vault>,
+    // pasta selecionada na árvore: é onde "+ Nota" e "+ Pasta" criam
     folder: String,
+    // pastas abertas na árvore
+    expanded: HashSet<String>,
     picking: PathBuf,
     open: Option<Open>,
     // resumo e tags de cada nota, válidos enquanto a data não mudar
@@ -85,12 +88,80 @@ fn card(file: &File, preview: &str) -> Card {
     }
 }
 
+/// Uma linha da lista.
+#[derive(Debug, PartialEq)]
+enum Item {
+    Folder { rel: String, open: bool },
+    Note { rel: String, modified: SystemTime },
+    Empty,
+}
+
+/// A árvore na ordem em que aparece: cada pasta (com o conteúdo logo abaixo, se
+/// aberta) e depois as notas, com a profundidade de cada linha.
+fn tree(vault: &Vault, dir: &str, depth: usize, expanded: &HashSet<String>, out: &mut Vec<(usize, Item)>) -> io::Result<()> {
+    let (folders, notes) = vault.entries(dir)?;
+    if depth > 0 && folders.is_empty() && notes.is_empty() {
+        out.push((depth, Item::Empty));
+    }
+    for rel in folders {
+        let open = expanded.contains(&rel);
+        out.push((depth, Item::Folder { rel: rel.clone(), open }));
+        if open && out.len() < MAX_ROWS {
+            // Uma subpasta ilegível aparece sem conteúdo, sem derrubar a lista toda.
+            let _ = tree(vault, &rel, depth + 1, expanded, out);
+        }
+    }
+    out.extend(notes.into_iter().map(|f| (depth, Item::Note { rel: f.rel, modified: f.modified })));
+    Ok(())
+}
+
+/// Posiciona as linhas e devolve a altura total.
+fn rows(items: Vec<(usize, Item)>, cache: &HashMap<String, (SystemTime, String, Vec<String>)>) -> (Vec<Row>, f32) {
+    let mut y = 0.0;
+    // profundidade da linha anterior, se era uma folha
+    let mut sheet_above = None;
+    let rows = items
+        .into_iter()
+        .take(MAX_ROWS)
+        .map(|(depth, item)| {
+            let mut row = Row { depth: depth.min(6) as i32, y, ..Default::default() };
+            let mut sheet = None;
+            match item {
+                Item::Folder { rel, open } => {
+                    row.name = rel.rsplit('/').next().unwrap_or_default().into();
+                    row.id = rel.into();
+                    row.open = open;
+                    row.height = 58.0;
+                }
+                Item::Note { rel, modified } => {
+                    let preview = cache.get(&rel).map_or("", |c| c.1.as_str());
+                    row.kind = 1;
+                    row.card = card(&File { rel, modified }, preview);
+                    row.id = row.card.id.clone();
+                    row.ringed = sheet_above == Some(depth);
+                    row.height = 226.0;
+                    sheet = Some(depth);
+                }
+                Item::Empty => {
+                    row.kind = 2;
+                    row.height = 34.0;
+                }
+            }
+            sheet_above = sheet;
+            y += row.height;
+            row
+        })
+        .collect();
+    (rows, y)
+}
+
 fn refresh(ui: &App, state: &mut State) {
-    let State { vault, folder, cache, .. } = state;
+    let State { vault, folder, expanded, cache, .. } = state;
     let Some(vault) = vault else { return };
-    // A pasta pode ter sido apagada por outro app.
-    if !vault.path(folder).is_dir() {
-        folder.clear();
+    // Uma pasta pode ter sido apagada por outro app.
+    expanded.retain(|f| vault.path(f).is_dir());
+    while !folder.is_empty() && !vault.path(folder).is_dir() {
+        *folder = vault::parent(folder).to_owned();
     }
     let all = vault.all_notes();
     let mut tags: Vec<String> = Vec::new();
@@ -109,27 +180,53 @@ fn refresh(ui: &App, state: &mut State) {
         active.clear();
         ui.set_active_tag("".into());
     }
-    // Filtrando por tag, procura no cofre todo.
-    let shown: Vec<&File> = all
-        .iter()
-        .filter(|f| if active.is_empty() { vault::parent(&f.rel) == folder } else { cache[&f.rel].2.contains(&active) })
-        .take(MAX_CARDS)
-        .collect();
-    let folders = match vault.entries(folder) {
-        Ok((folders, _)) if active.is_empty() => folders,
-        Ok(_) => Vec::new(),
-        Err(e) => {
+    let mut items = Vec::new();
+    if active.is_empty() {
+        if let Err(e) = tree(vault, "", 0, expanded, &mut items) {
             show_error(ui, "Não foi possível ler a pasta", e);
-            Vec::new()
         }
-    };
+    } else {
+        // Filtrando por tag, procura no cofre todo e mostra só as folhas.
+        items.extend(
+            all.into_iter()
+                .filter(|f| cache[&f.rel].2.contains(&active))
+                .map(|f| (0, Item::Note { rel: f.rel, modified: f.modified })),
+        );
+    }
+    let (rows, height) = rows(items, cache);
     ui.set_folder(folder.as_str().into());
-    ui.set_folders(model(folders.into_iter().map(|f| {
-        let name = f.rsplit('/').next().unwrap_or_default().to_owned();
-        folder_item(f, &name)
-    }).collect()));
-    ui.set_cards(model(shown.iter().map(|f| card(f, &cache[&f.rel].1)).collect()));
+    ui.set_place(match (active.as_str(), folder.rsplit('/').next()) {
+        ("", Some(name)) if !name.is_empty() => name.into(),
+        ("", _) => "Caderno".into(),
+        (tag, _) => format!("#{tag}").into(),
+    });
+    ui.set_rows(model(rows));
+    ui.set_rows_height(height);
     ui.set_tags(model(tags.into_iter().map(SharedString::from).collect()));
+}
+
+/// Deslizar para os lados abre e fecha a gaveta de tags.
+/// `false` deixa o toque com a interface.
+pub fn swipe_starts(ui: &App, dx: f32) -> bool {
+    let free = ui.get_screen() == 2 && !ui.get_note_open() && !ui.get_gallery_open() && !ui.get_new_folder_open();
+    let wanted = free && (dx > 0.0) != ui.get_drawer();
+    if wanted {
+        ui.set_drawer_drag(dx);
+    }
+    wanted
+}
+
+pub fn swipe_moves(ui: &App, dx: f32) {
+    ui.set_drawer_drag(dx);
+}
+
+pub fn swipe_ends(ui: &App, dx: f32) {
+    if dx > 50.0 {
+        ui.set_drawer(true);
+    } else if dx < -50.0 {
+        ui.set_drawer(false);
+    }
+    ui.set_drawer_drag(0.0);
 }
 
 fn show_picker(ui: &App, state: &mut State, path: PathBuf) {
@@ -155,6 +252,7 @@ fn use_vault(ui: &App, state: &mut State, platform: &Platform, root: PathBuf) {
     }
     state.vault = Some(Vault { root });
     state.folder.clear();
+    state.expanded.clear();
     state.cache.clear();
     state.pictures.clear();
     ui.set_error("".into());
@@ -461,19 +559,33 @@ pub fn build(platform: Platform) -> Result<App, slint::PlatformError> {
         ui.set_active_tag(tag);
         refresh(&ui, st);
     });
-    on!(on_open_folder, |ui, st, pf, rel| {
+    on!(on_toggle_folder, |ui, st, pf, rel| {
         ui.set_error("".into());
-        st.folder = rel.into();
+        let rel = rel.to_string();
+        if st.expanded.remove(&rel) {
+            // Fechou a pasta selecionada (ou uma acima dela): sobe um nível.
+            if st.folder == rel || st.folder.starts_with(&format!("{rel}/")) {
+                st.folder = vault::parent(&rel).to_owned();
+            }
+        } else {
+            st.expanded.insert(rel.clone());
+            st.folder = rel;
+        }
         refresh(&ui, st);
     });
     on!(on_folder_up, |ui, st, pf| {
+        st.expanded.remove(&st.folder);
         st.folder = vault::parent(&st.folder).to_owned();
         refresh(&ui, st);
     });
     on!(on_create_folder, |ui, st, pf, name| {
         let Some(vault) = &st.vault else { return };
         match vault.create_folder(&st.folder, &name) {
-            Ok(_) => ui.set_error("".into()),
+            Ok(rel) => {
+                st.expanded.insert(rel.clone());
+                st.folder = rel;
+                ui.set_error("".into());
+            }
             Err(e) => show_error(&ui, "Não foi possível criar a pasta", e),
         }
         ui.set_new_folder_open(false);
@@ -592,7 +704,19 @@ fn android_main(app: slint::android::AndroidApp) {
         // A superfície pode ser recriada, por isso o pedido se repete.
         tick: Box::new(move || android::prefer_high_frame_rate(&painter)),
     };
-    build(platform).and_then(|ui| ui.run()).expect("falha no app");
+    let ui = build(platform).expect("falha ao montar a interface");
+    let weak = ui.as_weak();
+    i_slint_backend_android_activity::set_swipe_handler(move |swipe| {
+        use i_slint_backend_android_activity::Swipe;
+        let Some(ui) = weak.upgrade() else { return false };
+        match swipe {
+            Swipe::Start(dx) => return swipe_starts(&ui, dx),
+            Swipe::Move(dx) => swipe_moves(&ui, dx),
+            Swipe::End(dx) => swipe_ends(&ui, dx),
+        }
+        true
+    });
+    ui.run().expect("falha no app");
 }
 
 #[cfg(test)]
@@ -603,5 +727,35 @@ mod tests {
         assert_eq!(super::insert_embed("a\n", -1, "f.png").0, "a\n![[f.png]]\n");
         assert_eq!(super::insert_embed("é", 1, "f.png").0, "![[f.png]]\né");
         assert_eq!(super::insert_embed("a", 0, "f.png").0, "a\n![[f.png]]\n");
+    }
+
+    #[test]
+    fn pastas_abrem_em_arvore() {
+        use super::Item;
+        let root = std::env::temp_dir().join(format!("caderno-arvore-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Escola/Biologia")).unwrap();
+        std::fs::create_dir_all(root.join("Vazia")).unwrap();
+        std::fs::write(root.join("Escola/Biologia/Celulas.md"), "").unwrap();
+        std::fs::write(root.join("Solta.md"), "").unwrap();
+        let vault = crate::vault::Vault { root: root.clone() };
+        let lines = |open: &[&str]| {
+            let expanded = open.iter().map(|s| s.to_string()).collect();
+            let mut items = Vec::new();
+            super::tree(&vault, "", 0, &expanded, &mut items).unwrap();
+            items
+                .into_iter()
+                .map(|(depth, item)| match item {
+                    Item::Folder { rel, open } => format!("{depth} {}{rel}", if open { "- " } else { "+ " }),
+                    Item::Note { rel, .. } => format!("{depth} {rel}"),
+                    Item::Empty => format!("{depth} vazia"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lines(&[]), ["0 + Escola", "0 + Vazia", "0 Solta.md"]);
+        assert_eq!(
+            lines(&["Escola", "Escola/Biologia", "Vazia"]),
+            ["0 - Escola", "1 - Escola/Biologia", "2 Escola/Biologia/Celulas.md", "0 - Vazia", "1 vazia", "0 Solta.md"]
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
