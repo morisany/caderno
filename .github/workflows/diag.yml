@@ -13,16 +13,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download build-7 -R "$GITHUB_REPOSITORY" -p caderno.apk -D antigo
-          gh release download build-17 -R "$GITHUB_REPOSITORY" -p caderno.apk -D novo
-      - name: assinaturas
-        run: |
-          BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
-          for a in antigo/caderno.apk novo/caderno.apk; do
-            echo "== $a"
-            $BT/aapt dump badging $a | grep -E 'package:|sdkVersion|native-code'
-            $BT/apksigner verify --print-certs $a | grep SHA-256
-          done
+          gh release download build-17 -R "$GITHUB_REPOSITORY" -p caderno.apk -D antigo
+          gh run download "$(cat teste/run-id)" -R "$GITHUB_REPOSITORY" -n caderno-apk -D novo
       - run: sudo apt-get update && sudo apt-get install -y imagemagick
       - name: kvm
         run: |
